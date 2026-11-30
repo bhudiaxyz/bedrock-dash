@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 
 export default defineConfig({
-    base: "/clucky-egg/",
+    base: "/bedrock-dash/",
     build: {
         target: "es2020",
         chunkSizeWarningLimit: 1000,
