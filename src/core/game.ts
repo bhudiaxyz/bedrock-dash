@@ -1,0 +1,478 @@
+/**
+ * Game — the rules: one cave's live cells, the digger, falling rocks, creatures, clock and score.
+ *
+ * Purpose
+ *   Owns all mutable gameplay state and advances it only through update(dt, input). Pure: no
+ *   DOM, no three.js, so it runs headless in scripts/check.ts. Rendering reads it, never writes.
+ *
+ * Operations
+ *   - new Game(n, { demo }): starts at cave n (0-based). Demo games (the title screen's attract
+ *     mode) run the cave with no digger and no clock.
+ *   - update(dt, input): accumulates real time and runs fixed ticks (TICK, 8 Hz: one cell a tick).
+ *   - tick: one scan of every cell, top row to bottom, left to right (the classic order). A cell
+ *     moved into is marked scanned so nothing moves twice in a tick. By tile:
+ *       boulder / gem  falls into space; rolls off anything round (boulder, gem, brick) when the
+ *                      side and the cell below it are clear; a falling one crushes the digger
+ *                      or a creature beneath it (explosion), and drops through an active magic
+ *                      wall changed (boulder ⇄ gem).
+ *       hunter         turns left when it can, else goes ahead, else turns right (it hugs the
+ *                      wall on its left); explodes into space next to the digger or amoeba.
+ *       gem bug        the mirror image (hugs the right wall); explodes into nine gems.
+ *       amoeba         grows into dirt and space, slowly, then fast after cave.amoebaSlow; boxed in,
+ *                      it turns to gems, grown too big (AMOEBA_MAX) it turns to boulders.
+ *       explosion      a few ticks of fire, then space (or a gem).
+ *       inbox          flashes for INBOX_TICKS, then the digger appears.
+ *       digger         moves, digs dirt, collects gems, pushes a boulder sideways into space
+ *                      (one try in PUSH_ODDS a tick), and with snap held grabs or digs the cell
+ *                      next to it without moving. Into the open exit completes the cave.
+ *   - phases: play → dead (explodes; 2 s, then a restart or game over) / complete (the clock is
+ *     paid out as score, then the next cave) / over.
+ *   - dx / dy: where each cell's contents moved from this tick, so the view can interpolate.
+ *   - onEvent(e, c, r): one callback for sounds and effects, with the cell it happened in.
+ *
+ * Usage
+ *   main.ts: game.update(dt, readInput()); view.sync(game) every frame.
+ *
+ * Highlights
+ *   - Intermissions (every fifth cave): dying there costs no life, finishing earns one.
+ *   - Extra life every 500 points.
+ *   - Randomness (pushes, amoeba) is seeded from the cave and the attempt, so checks repeat.
+ *
+ * See also: world/caves.ts (generation, tiles), render/view.ts; CONTRIBUTING.md "6. Rules".
+ */
+import { rng } from "./random";
+import { caveFor, T, type Cave } from "../world/caves";
+
+export type GameEvent =
+    | "born"
+    | "dig"
+    | "gem"
+    | "open"
+    | "push"
+    | "thud"
+    | "clink"
+    | "boom"
+    | "magic"
+    | "amoeba"
+    | "die"
+    | "timeout"
+    | "complete"
+    | "bonus"
+    | "extra"
+    | "over";
+export type Phase = "play" | "dead" | "complete" | "over";
+
+export interface Input {
+    up: boolean;
+    down: boolean;
+    left: boolean;
+    right: boolean;
+    /** Grab / dig the cell in the held direction without moving. */
+    snap: boolean;
+}
+
+/** Seconds per tick. */
+export const TICK = 0.125;
+export const INBOX_TICKS = 16;
+export const BOOM_TICKS = 5;
+export const PUSH_ODDS = 4;
+/** Amoeba growth odds per cell per tick: slow, then fast. */
+export const AMOEBA_SLOW = 0.03,
+    AMOEBA_FAST = 0.2;
+/** Amoeba this big turns to boulders. */
+export const AMOEBA_MAX = 200;
+export const EXTRA_LIFE = 500;
+export const START_LIVES = 3;
+export const DEAD_PAUSE = 2.2;
+export const TIME_POINTS = 2;
+/** Boulder / gem aux bit: falling. Bits 2-4 are a look variant that travels with the object. */
+export const FALL = 1;
+
+/** Direction offsets, in aux order: 0 up, 1 right, 2 down, 3 left. */
+const DC = [0, 1, 0, -1],
+    DR = [-1, 0, 1, 0];
+const round = (t: number) => t === T.BOULDER || t === T.GEM || t === T.BRICK;
+
+export class Game {
+    n = 0;
+    cave!: Cave;
+    w = 0;
+    h = 0;
+    cells!: Uint8Array;
+    /** Per cell: creature direction, boulder / gem fall bit + variant, explosion / inbox stage. */
+    aux!: Uint8Array;
+    /** Cell offset each cell's contents moved by this tick (for interpolation). */
+    dx!: Int8Array;
+    dy!: Int8Array;
+    private scanned!: Uint8Array;
+    private mark = 0;
+    /** The digger's cell, facing (1 right, -1 left), and what it did last tick. */
+    pc = 0;
+    pr = 0;
+    face = 1;
+    act: "idle" | "walk" | "dig" | "push" | "snap" = "idle";
+    /** Ticks since the digger last did anything (idle fidgets). */
+    idle = 0;
+    alive = false;
+    got = 0;
+    /** `clock` when the last gem was collected (the view's cheer). */
+    gotAt = -Infinity;
+    exitOpen = false;
+    magic: "dormant" | "active" | "spent" = "dormant";
+    magicLeft = 0;
+    amoebaCount = 0;
+    score = 0;
+    lives = START_LIVES;
+    phase: Phase = "play";
+    /** Seconds left on the clock; `clock` is seconds in this cave (animation time). */
+    time = 0;
+    clock = 0;
+    timer = 0;
+    ticks = 0;
+    deaths = 0;
+    readonly demo: boolean;
+    onEvent: (e: GameEvent, c: number, r: number) => void = () => {};
+    private acc = 0;
+    private nextExtra = EXTRA_LIFE;
+    private rand: () => number = Math.random;
+
+    constructor(n = 0, opts: { demo?: boolean } = {}) {
+        this.demo = !!opts.demo;
+        this.load(n);
+    }
+
+    /** 0..1 between the last tick and the next. */
+    get alpha() {
+        return this.acc / TICK;
+    }
+    get left() {
+        return Math.max(0, this.cave.need - this.got);
+    }
+
+    /** Load cave n; `cv` overrides the cave itself (a restart reuses the current one). */
+    load(n: number, cv = caveFor(n)) {
+        this.n = n;
+        this.cave = cv;
+        this.w = cv.w;
+        this.h = cv.h;
+        this.cells = cv.cells.slice();
+        const size = this.cells.length;
+        this.aux = new Uint8Array(size);
+        this.dx = new Int8Array(size);
+        this.dy = new Int8Array(size);
+        this.scanned = new Uint8Array(size);
+        this.rand = rng(cv.seed + this.deaths * 7 + 1);
+        for (let i = 0; i < size; i++) {
+            const t = this.cells[i];
+            if (t === T.BOULDER || t === T.GEM) this.aux[i] = Math.floor(this.rand() * 8) << 2;
+            if (t === T.HUNTER) this.aux[i] = 3;
+            if (t === T.GEMBUG) this.aux[i] = 2;
+        }
+        const s = cv.start;
+        if (this.demo) this.cells[s.r * cv.w + s.c] = T.DIRT;
+        this.pc = s.c;
+        this.pr = s.r;
+        this.face = 1;
+        this.act = "idle";
+        this.idle = 0;
+        this.alive = false;
+        this.got = 0;
+        this.gotAt = -Infinity;
+        this.exitOpen = false;
+        this.magic = "dormant";
+        this.magicLeft = 0;
+        this.amoebaCount = 0;
+        this.time = cv.time;
+        this.clock = 0;
+        this.timer = 0;
+        this.ticks = 0;
+        this.phase = "play";
+        this.acc = 0;
+    }
+
+    update(dt: number, input: Input) {
+        this.acc += Math.min(dt, 0.25);
+        while (this.acc >= TICK) {
+            this.acc -= TICK;
+            this.tick(input);
+        }
+    }
+
+    tick(inp: Input) {
+        this.ticks++;
+        this.clock += TICK;
+        this.dx.fill(0);
+        this.dy.fill(0);
+        if (++this.mark > 255) {
+            this.mark = 1;
+            this.scanned.fill(0);
+        }
+        if (this.phase === "over") return;
+        if (this.phase === "dead" && (this.timer -= TICK) <= 0) {
+            if (this.cave.intermission) return this.load(this.n + 1);
+            if (this.lives > 0) return this.load(this.n, this.cave);
+            this.phase = "over";
+            return this.onEvent("over", this.pc, this.pr);
+        }
+        if (this.phase === "complete") {
+            if (this.time > 0) {
+                const d = Math.min(this.time, 2);
+                this.time -= d;
+                this.add(Math.ceil(d) * TIME_POINTS);
+                this.onEvent("bonus", this.pc, this.pr);
+            } else if ((this.timer -= TICK) <= 0) this.load(this.n + 1);
+            return;
+        }
+        if (this.phase === "play" && !this.demo && this.alive) {
+            this.time = Math.max(0, this.time - TICK);
+            if (this.time <= 0) {
+                this.onEvent("timeout", this.pc, this.pr);
+                this.explode(this.pr * this.w + this.pc, T.BOOM);
+            }
+        }
+        if (this.magic === "active" && (this.magicLeft -= TICK) <= 0) this.magic = "spent";
+
+        const { w, h, cells } = this;
+        let amoebas = 0,
+            canGrow = false;
+        for (let r = 0; r < h; r++)
+            for (let c = 0; c < w; c++) {
+                const i = r * w + c;
+                if (this.scanned[i] === this.mark) continue;
+                switch (cells[i]) {
+                    case T.BOULDER:
+                    case T.GEM:
+                        this.rock(i);
+                        break;
+                    case T.HUNTER:
+                    case T.GEMBUG:
+                        this.creature(i);
+                        break;
+                    case T.AMOEBA: {
+                        amoebas++;
+                        const p = this.clock < this.cave.amoebaSlow ? AMOEBA_SLOW : AMOEBA_FAST;
+                        for (let d = 0; d < 4; d++) {
+                            const t = cells[i + DC[d] + DR[d] * w];
+                            if (t === T.SPACE || t === T.DIRT) canGrow = true;
+                        }
+                        if (this.rand() < p) {
+                            const d = Math.floor(this.rand() * 4);
+                            const j = i + DC[d] + DR[d] * w;
+                            if (cells[j] === T.SPACE || cells[j] === T.DIRT) {
+                                cells[j] = T.AMOEBA;
+                                this.scanned[j] = this.mark;
+                            }
+                        }
+                        break;
+                    }
+                    case T.BOOM:
+                    case T.BOOM_GEM:
+                        if (++this.aux[i] >= BOOM_TICKS) {
+                            cells[i] = cells[i] === T.BOOM_GEM ? T.GEM : T.SPACE;
+                            this.aux[i] = cells[i] === T.GEM ? Math.floor(this.rand() * 8) << 2 : 0;
+                        }
+                        break;
+                    case T.INBOX:
+                        if (++this.aux[i] >= INBOX_TICKS) {
+                            cells[i] = T.PLAYER;
+                            this.aux[i] = 0;
+                            this.alive = true;
+                            this.onEvent("born", c, r);
+                        }
+                        break;
+                    case T.PLAYER:
+                        this.player(i, inp);
+                        break;
+                }
+            }
+        this.amoebaCount = amoebas;
+        if (amoebas && (amoebas >= AMOEBA_MAX || !canGrow)) {
+            const to = amoebas >= AMOEBA_MAX ? T.BOULDER : T.GEM;
+            for (let i = 0; i < cells.length; i++) if (cells[i] === T.AMOEBA) cells[i] = to;
+            this.onEvent("amoeba", this.pc, this.pr);
+        }
+    }
+
+    private move(from: number, to: number) {
+        const { w } = this;
+        this.cells[to] = this.cells[from];
+        this.aux[to] = this.aux[from];
+        this.cells[from] = T.SPACE;
+        this.aux[from] = 0;
+        this.scanned[to] = this.mark;
+        this.dx[to] = (to % w) - (from % w);
+        this.dy[to] = Math.floor(to / w) - Math.floor(from / w);
+    }
+
+    private rock(i: number) {
+        const { w, cells, aux } = this;
+        const below = i + w,
+            b = cells[below];
+        const falling = aux[i] & FALL;
+        if (b === T.SPACE) {
+            this.move(i, below);
+            aux[below] |= FALL;
+            return;
+        }
+        if (falling) {
+            if (b === T.PLAYER || b === T.HUNTER || b === T.GEMBUG) {
+                this.explode(below, b === T.GEMBUG ? T.BOOM_GEM : T.BOOM);
+                return;
+            }
+            if (b === T.MAGIC && this.magic !== "spent") {
+                if (this.magic === "dormant") {
+                    this.magic = "active";
+                    this.magicLeft = this.cave.magicTime;
+                    this.onEvent("magic", i % w, Math.floor(i / w));
+                }
+                const two = below + w;
+                const t = cells[i];
+                cells[i] = T.SPACE;
+                if (cells[two] === T.SPACE) {
+                    cells[two] = t === T.BOULDER ? T.GEM : T.BOULDER;
+                    aux[two] = (aux[i] & ~FALL) | FALL;
+                    this.scanned[two] = this.mark;
+                    this.dy[two] = 2;
+                }
+                aux[i] = 0;
+                return;
+            }
+            aux[i] &= ~FALL;
+            this.onEvent(cells[i] === T.GEM ? "clink" : "thud", i % w, Math.floor(i / w));
+            return;
+        }
+        if (round(b))
+            for (const s of [-1, 1])
+                if (cells[i + s] === T.SPACE && cells[below + s] === T.SPACE) {
+                    this.move(i, i + s);
+                    aux[i + s] |= FALL;
+                    return;
+                }
+    }
+
+    private creature(i: number) {
+        const { w, cells, aux } = this;
+        const hunter = cells[i] === T.HUNTER;
+        for (let d = 0; d < 4; d++) {
+            const t = cells[i + DC[d] + DR[d] * w];
+            if (t === T.PLAYER || t === T.AMOEBA) return this.explode(i, hunter ? T.BOOM : T.BOOM_GEM);
+        }
+        const dir = aux[i] & 3;
+        const turn = hunter ? (dir + 3) & 3 : (dir + 1) & 3;
+        const ahead = i + DC[dir] + DR[dir] * w,
+            side = i + DC[turn] + DR[turn] * w;
+        if (cells[side] === T.SPACE) {
+            aux[i] = turn;
+            this.move(i, side);
+        } else if (cells[ahead] === T.SPACE) this.move(i, ahead);
+        else aux[i] = hunter ? (dir + 1) & 3 : (dir + 3) & 3;
+    }
+
+    private player(i: number, inp: Input) {
+        const { w, cells } = this;
+        if (this.phase !== "play") return;
+        const d = inp.up ? 0 : inp.right ? 1 : inp.down ? 2 : inp.left ? 3 : -1;
+        this.act = "idle";
+        if (d < 0) return void this.idle++;
+        this.idle = 0;
+        if (d === 1 || d === 3) this.face = d === 1 ? 1 : -1;
+        const j = i + DC[d] + DR[d] * w;
+        const c = j % w,
+            r = Math.floor(j / w);
+        const t = cells[j];
+        const step = () => {
+            this.move(i, j);
+            this.pc = c;
+            this.pr = r;
+        };
+        if (t === T.SPACE || t === T.DIRT) {
+            if (t === T.DIRT) this.onEvent("dig", c, r);
+            if (inp.snap) {
+                cells[j] = T.SPACE;
+                this.act = "snap";
+            } else {
+                step();
+                this.act = t === T.DIRT ? "dig" : "walk";
+            }
+        } else if (t === T.GEM) {
+            cells[j] = T.SPACE;
+            this.collect(c, r);
+            if (inp.snap) this.act = "snap";
+            else (step(), (this.act = "walk"));
+        } else if (t === T.EXIT && this.exitOpen && !inp.snap) {
+            step();
+            cells[j] = T.EXIT;
+            this.phase = "complete";
+            this.timer = 0.8;
+            this.alive = false;
+            if (this.cave.intermission) {
+                this.lives++;
+                this.onEvent("extra", c, r);
+            }
+            this.onEvent("complete", c, r);
+        } else if (t === T.BOULDER && (d === 1 || d === 3) && !inp.snap) {
+            this.act = "push";
+            const k = j + DC[d];
+            if (cells[k] === T.SPACE && !(this.aux[j] & FALL) && this.rand() * PUSH_ODDS < 1) {
+                this.move(j, k);
+                step();
+                this.onEvent("push", c, r);
+            }
+        }
+    }
+
+    private collect(c: number, r: number) {
+        this.got++;
+        this.gotAt = this.clock;
+        this.add(this.got > this.cave.need ? this.cave.bonusValue : this.cave.gemValue);
+        if (!this.exitOpen && this.got >= this.cave.need) {
+            this.exitOpen = true;
+            this.onEvent("open", this.cave.exit.c, this.cave.exit.r);
+        } else this.onEvent("gem", c, r);
+    }
+
+    /** A 3 × 3 blast (steel and the exit survive). Catching the digger loses a life. */
+    explode(center: number, to: typeof T.BOOM | typeof T.BOOM_GEM) {
+        const { w, cells } = this;
+        const c0 = center % w,
+            r0 = Math.floor(center / w);
+        for (let r = r0 - 1; r <= r0 + 1; r++)
+            for (let c = c0 - 1; c <= c0 + 1; c++) {
+                if (c < 0 || r < 0 || c >= w || r >= this.h) continue;
+                const j = r * w + c;
+                if (cells[j] === T.STEEL || cells[j] === T.EXIT) continue;
+                if (cells[j] === T.PLAYER) this.die();
+                cells[j] = to;
+                this.aux[j] = 0;
+                this.scanned[j] = this.mark;
+                this.dx[j] = this.dy[j] = 0;
+            }
+        this.onEvent("boom", c0, r0);
+    }
+
+    private die() {
+        if (this.phase !== "play") return;
+        this.phase = "dead";
+        this.alive = false;
+        this.timer = DEAD_PAUSE;
+        this.deaths++;
+        if (!this.cave.intermission) this.lives--;
+        this.onEvent("die", this.pc, this.pr);
+    }
+
+    /** Give up the current attempt (pause menu Restart): the digger explodes where it stands. */
+    restart() {
+        if (this.phase !== "play") return;
+        if (this.alive) this.explode(this.pr * this.w + this.pc, T.BOOM);
+        else this.die();
+    }
+
+    private add(points: number) {
+        this.score += points;
+        while (this.score >= this.nextExtra) {
+            this.nextExtra += EXTRA_LIFE;
+            this.lives++;
+            this.onEvent("extra", this.pc, this.pr);
+        }
+    }
+}

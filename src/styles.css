@@ -1,0 +1,759 @@
+/*
+ * Styles — theme variables, layout for desktop / tablet / phone, the HUD strip, touch controls,
+ * splash and main menu, dialogs and the cave intro card.
+ *
+ * Look: an 8-bit title screen dug out of the ground. Loam black, parchment text, the era's
+ * yellow, orange and cyan; Silkscreen pixel type; every surface a bevelled tile (light top-left,
+ * dark bottom-right), the same bevel the in-game dirt and steel are painted with.
+ *
+ * Layout: #app (the canvas host) fills the screen. While playing, the HUD strip sits above it
+ * (--hud). On touch screens it shrinks further so thumbs never cover the cave: above a control
+ * strip in portrait (--strip), between two gutters in landscape (--side). The view watches
+ * #app's size (ResizeObserver) and reframes itself.
+ *
+ * Colours come from core/palette.ts (applyUiColors writes --bg, --ink, --dim, --accent,
+ * --accent2, --gem, --danger); the values below are fallbacks for before any JS runs.
+ */
+:root {
+    --bg: #100c08;
+    --ink: #f4ecd8;
+    --dim: #b8a888;
+    --accent: #eeee77;
+    --accent2: #dd8855;
+    --gem: #aaffee;
+    --danger: #ff7777;
+    --pixel: "Silkscreen", ui-monospace, monospace;
+    --dirt: #a0622d;
+    --tile: #2a1c10;
+    --bev-hi: #c88a52;
+    --bev-lo: #3a2210;
+    --hud: 0px;
+    --strip: 0px;
+    --side: 0px;
+    --safe-b: env(safe-area-inset-bottom, 0px);
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font:
+        16px/1.5 "Chakra Petch",
+        system-ui,
+        sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+}
+body.playing {
+    --hud: calc(38px + env(safe-area-inset-top, 0px));
+}
+
+#app {
+    position: fixed;
+    inset: var(--hud) var(--side) var(--strip) var(--side);
+}
+#app canvas {
+    display: block;
+}
+
+button {
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+kbd {
+    font: 10px var(--pixel);
+    color: var(--dim);
+    border: 1px solid color-mix(in srgb, var(--dim) 45%, transparent);
+    padding: 2px 5px;
+}
+
+/* A bevelled tile: the shared surface for buttons, panels and the HUD. */
+.tile,
+.menu-btn,
+.panel,
+.panel nav button,
+.cave-grid button,
+#intro {
+    background: var(--tile);
+    border: 2px solid;
+    border-color: var(--bev-hi) var(--bev-lo) var(--bev-lo) var(--bev-hi);
+    border-radius: 2px;
+}
+
+/* ---- Exit flash ------------------------------------------------------------------------------ */
+#flash {
+    position: fixed;
+    inset: 0;
+    background: #fff;
+    opacity: 0;
+    pointer-events: none;
+}
+#flash.on {
+    animation: flash 0.35s steps(3) 1;
+}
+@keyframes flash {
+    from {
+        opacity: 0.75;
+    }
+    to {
+        opacity: 0;
+    }
+}
+
+/* ---- HUD ------------------------------------------------------------------------------------- */
+#hud {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    font-family: var(--pixel);
+}
+.h-strip {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: var(--hud);
+    padding: env(safe-area-inset-top, 0px) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: clamp(10px, 3vw, 40px);
+    background: #000;
+    border-bottom: 2px solid var(--bev-lo);
+    font-size: clamp(12px, 1.9vw, 20px);
+    color: var(--accent);
+    white-space: nowrap;
+}
+.h-cell {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45em;
+}
+.h-k {
+    font-size: 0.6em;
+    color: var(--dim);
+}
+.h-gem {
+    width: 0.7em;
+    height: 0.7em;
+    background: var(--gem);
+    transform: rotate(45deg);
+    align-self: center;
+    box-shadow: 0 0 8px var(--gem);
+}
+.h-need {
+    color: var(--gem);
+}
+#hud.open .h-need {
+    color: var(--accent);
+    animation: blink 0.5s steps(2) infinite;
+}
+#hud.low-time .h-time {
+    color: var(--danger);
+    animation: blink 0.5s steps(2) infinite;
+}
+.h-name {
+    position: absolute;
+    top: calc(var(--hud) + 8px);
+    left: calc(var(--side) + 10px);
+    font-size: 11px;
+    color: var(--dim);
+    text-shadow: 0 2px 0 #000;
+}
+#h-msg {
+    position: absolute;
+    top: 26%;
+    left: 0;
+    right: 0;
+    text-align: center;
+    color: var(--accent);
+    font-size: clamp(14px, 2.6vw, 26px);
+    text-shadow:
+        0 3px 0 var(--bev-lo),
+        0 0 18px #000;
+    opacity: 0;
+    transition: opacity 0.3s;
+}
+#h-msg.show {
+    opacity: 1;
+}
+@keyframes blink {
+    50% {
+        opacity: 0.3;
+    }
+}
+
+/* ---- Touch controls -------------------------------------------------------------------------- */
+#touch {
+    display: none;
+}
+@media (pointer: coarse) {
+    :root {
+        --btn: clamp(64px, 12vmax, 100px);
+    }
+    body.playing #touch {
+        display: block;
+    }
+    #touch button {
+        position: fixed;
+        bottom: calc(16px + var(--safe-b));
+        width: var(--btn);
+        aspect-ratio: 1;
+        border-radius: 6px;
+        border: 3px solid;
+        border-color: var(--bev-hi) var(--bev-lo) var(--bev-lo) var(--bev-hi);
+        background: color-mix(in srgb, var(--tile) 80%, transparent);
+        color: var(--gem);
+        font-size: calc(var(--btn) * 0.38);
+        touch-action: none;
+    }
+    #touch button.on {
+        background: color-mix(in srgb, var(--gem) 30%, var(--tile));
+        border-color: var(--bev-lo) var(--bev-hi) var(--bev-hi) var(--bev-lo);
+    }
+    /* nipplejs draws the four-way joypad inside this zone. */
+    #t-stick {
+        position: fixed;
+        left: calc(16px + env(safe-area-inset-left));
+        bottom: calc(16px + var(--safe-b));
+        width: calc(var(--btn) * 1.6);
+        height: calc(var(--btn) * 1.6);
+    }
+    #touch [data-k="snap"] {
+        right: calc(16px + env(safe-area-inset-right));
+        bottom: calc(16px + var(--safe-b) + var(--btn) * 0.3);
+    }
+    #t-pause {
+        right: calc(8px + env(safe-area-inset-right));
+        top: calc(var(--hud) + 8px);
+        bottom: auto !important;
+        width: 44px !important;
+        font-size: 14px !important;
+        color: var(--ink) !important;
+    }
+    .h-wide,
+    kbd {
+        display: none !important;
+    }
+}
+@media (pointer: coarse) and (orientation: portrait) {
+    body.playing {
+        --strip: calc(var(--btn) * 1.6 + 32px + var(--safe-b));
+    }
+    .h-strip {
+        gap: 12px;
+        font-size: 12px;
+    }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+    :root {
+        --btn: clamp(52px, 13vmin, 84px);
+    }
+    body.playing {
+        --side: calc(var(--btn) * 1.6 + 32px + env(safe-area-inset-left));
+    }
+}
+
+/* ---- Splash and main menu -------------------------------------------------------------------- */
+/* The splash is a title screen dug into the ground: a dirt field of pixel tiles, the emblem (a
+ * boulder poised over a dirt seam with a gem below, rolling in once), the raster-striped title,
+ * then the gem-pip loader, which lights with the real boot steps (main.ts). Once ready
+ * (#boot.ready) the loader gives way to the menu, and the dirt thins over the live attract cave. */
+#boot {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    overflow-y: auto;
+    transition: background 0.9s ease;
+}
+/* Dim the live attract cave behind the menu, so the title and buttons stay the focus. */
+#boot.ready {
+    background: color-mix(in srgb, var(--bg) 65%, transparent);
+}
+body.playing #boot {
+    display: none;
+}
+.ls-bg {
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(ellipse at 50% 45%, transparent 0 30%, var(--bg) 80%),
+        repeating-linear-gradient(0deg, #0000 0 30px, #0006 30px 32px),
+        repeating-linear-gradient(90deg, #0000 0 30px, #0006 30px 32px),
+        radial-gradient(2px 2px at 6px 9px, #6a3e1a 99%, #0000),
+        radial-gradient(2px 2px at 21px 4px, #d08a4a 99%, #0000),
+        radial-gradient(2px 2px at 14px 22px, #6a3e1a 99%, #0000),
+        radial-gradient(2px 2px at 27px 26px, #c07a3a 99%, #0000), #4a2c14;
+    background-size:
+        auto,
+        auto,
+        auto,
+        32px 32px,
+        32px 32px,
+        32px 32px,
+        32px 32px;
+    transition: opacity 0.9s ease;
+}
+#boot.ready .ls-bg {
+    opacity: 0.45;
+}
+.ls-frame {
+    position: relative;
+    text-align: center;
+    padding: 24px;
+    max-width: 640px;
+}
+.ls-emblem {
+    width: 128px;
+    height: 128px;
+    margin: 0 auto 4px;
+    display: grid;
+    place-items: center;
+}
+.ls-emblem svg {
+    image-rendering: pixelated;
+    filter: drop-shadow(4px 4px 0 #0008);
+    overflow: visible;
+}
+/* Once the voxel emblem (render/emblem.ts) has drawn, it replaces the pixel-art SVG. */
+.ls-emblem.live svg {
+    display: none;
+}
+.ls-voxel {
+    width: 128px;
+    height: 128px;
+    filter: drop-shadow(0 0 14px color-mix(in srgb, var(--gem) 25%, transparent));
+}
+.ls-boulder {
+    animation: ls-roll 1.1s steps(9) both;
+    transform-box: fill-box;
+    transform-origin: center;
+}
+.ls-gem {
+    animation: ls-twinkle 2.4s ease-in-out infinite;
+}
+@keyframes ls-roll {
+    from {
+        transform: translateX(-9px) rotate(-360deg);
+    }
+}
+@keyframes ls-twinkle {
+    50% {
+        filter: brightness(1.5) drop-shadow(0 0 1.5px #aaffee);
+    }
+}
+.ls-title {
+    margin: 6px 0 4px;
+    font: 700 clamp(44px, 11vmin, 104px) / 0.95 var(--pixel);
+    letter-spacing: 0.02em;
+    /* Raster bars cut into the letters: hard bands, as an 8-bit machine changed colour per scan line. */
+    background: linear-gradient(
+        180deg,
+        #ffffaa 0 18%,
+        var(--accent) 18% 42%,
+        var(--accent2) 42% 62%,
+        #b05a2a 62% 80%,
+        #7a3a1a 80%
+    );
+    background-size: 100% 0.95em;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0.05em 0.05em 0 #2a1608) drop-shadow(0.03em 0.03em 0 #000);
+}
+.ls-title span {
+    display: block;
+}
+.ls-sub {
+    font-size: 17px;
+    color: var(--ink);
+    margin: 16px 0 18px;
+    text-shadow: 0 2px 0 #000;
+}
+.ls-sub.error {
+    color: var(--danger);
+}
+.ls-pips {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    margin: 22px 0 10px;
+}
+.ls-pips i {
+    width: 12px;
+    height: 12px;
+    transform: rotate(45deg);
+    border: 2px solid color-mix(in srgb, var(--gem) 45%, transparent);
+    transition:
+        background 0.2s,
+        box-shadow 0.2s;
+}
+.ls-pips i.on {
+    background: var(--gem);
+    box-shadow: 0 0 10px var(--gem);
+}
+.ls-tip,
+.ls-best {
+    font: 12px var(--pixel);
+    color: var(--dim);
+}
+.ls-tip {
+    animation: blink 1.6s ease-in-out infinite;
+}
+#boot.ready .ls-pips,
+#boot.ready .ls-tip {
+    display: none;
+}
+.ls-menu {
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    align-items: center;
+    margin: 18px 0 10px;
+}
+#boot.ready .ls-menu {
+    display: flex;
+}
+.menu-btn,
+.panel nav button,
+.cave-grid button {
+    min-height: 46px;
+    padding: 10px 18px;
+    font: 15px/1.2 var(--pixel);
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    align-items: center;
+    text-align: left;
+}
+.menu-btn {
+    min-width: 280px;
+}
+.menu-btn small {
+    font:
+        12px "Chakra Petch",
+        sans-serif;
+    color: var(--dim);
+}
+.menu-btn:hover:not([disabled]),
+.menu-btn:focus-visible,
+.panel nav button:hover,
+.panel nav button:focus-visible,
+.cave-grid button:hover,
+.cave-grid button:focus-visible {
+    background: color-mix(in srgb, var(--dirt) 55%, var(--tile));
+    color: var(--accent);
+}
+/* Pressed: the bevel flips, as if the tile were pushed in. */
+.menu-btn:active:not([disabled]),
+.panel nav button:active,
+.cave-grid button:active {
+    border-color: var(--bev-lo) var(--bev-hi) var(--bev-hi) var(--bev-lo);
+}
+.menu-btn[disabled] {
+    opacity: 0.4;
+    cursor: default;
+}
+.ls-controls {
+    color: var(--dim);
+    font-size: 13px;
+    display: none;
+}
+#boot.ready .ls-controls {
+    display: block;
+}
+.ls-homage {
+    font-size: 12px;
+    color: color-mix(in srgb, var(--dim) 80%, transparent);
+    margin-top: 18px;
+}
+@media (max-height: 560px) {
+    .ls-emblem,
+    .ls-sub,
+    .ls-homage {
+        display: none;
+    }
+    .ls-title {
+        font-size: clamp(30px, 9vmin, 56px);
+    }
+    .ls-title span {
+        display: inline;
+    }
+    .ls-menu {
+        flex-flow: row wrap;
+        justify-content: center;
+        max-width: 620px;
+        margin: 10px auto;
+    }
+    .menu-btn {
+        min-width: 250px;
+    }
+}
+
+/* ---- Dialogs --------------------------------------------------------------------------------- */
+:is(#pause, #sheet) {
+    position: fixed;
+    inset: 0;
+    display: none;
+    place-items: start center;
+    background: color-mix(in srgb, var(--bg) 72%, transparent);
+    padding: 16px;
+    overflow-y: auto;
+}
+:is(#pause, #sheet).open {
+    display: grid;
+}
+.panel {
+    width: min(560px, 100%);
+    margin-block: auto;
+    padding: 22px;
+    border-width: 3px;
+    box-shadow: 8px 8px 0 #0009;
+    text-align: left;
+}
+@media (max-height: 560px) {
+    .panel {
+        padding: 14px 18px;
+    }
+    :is(#pause, #sheet) .panel nav {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+    }
+}
+.panel h2 {
+    font: 700 22px var(--pixel);
+    color: var(--accent);
+    margin: 0 0 14px;
+    text-align: center;
+    text-shadow: 0 3px 0 var(--bev-lo);
+}
+.panel h3 {
+    font: 13px var(--pixel);
+    color: var(--dim);
+    margin: 18px 0 8px;
+    text-align: center;
+}
+.p-score {
+    text-align: center;
+    color: var(--dim);
+}
+.panel nav {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+}
+.panel nav button.primary {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--dirt) 40%, var(--tile));
+}
+#pause[data-kind="over"] .controls {
+    display: none;
+}
+dl.bindings {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 14px;
+    margin: 0;
+    font-size: 14px;
+}
+dl.bindings dt {
+    font: 12px var(--pixel);
+    color: var(--accent);
+    padding-top: 2px;
+    text-align: right;
+}
+dl.bindings dd {
+    margin: 0;
+    color: var(--dim);
+}
+.howto {
+    padding-left: 22px;
+    margin: 0 0 14px;
+    max-width: 62ch;
+}
+.howto li {
+    margin-bottom: 6px;
+    color: var(--dim);
+}
+.howto li::marker {
+    font-family: var(--pixel);
+    color: var(--accent2);
+}
+.howto b {
+    color: var(--ink);
+}
+.cr-title {
+    font: 14px var(--pixel) !important;
+    color: var(--accent) !important;
+    text-align: left !important;
+    margin: 4px 0 10px !important;
+}
+.cr-card {
+    display: grid;
+    grid-template-columns: auto 120px auto 1fr;
+    gap: 6px 10px;
+    align-items: center;
+    margin-bottom: 10px;
+}
+.cr-card canvas {
+    width: 120px;
+    height: 120px;
+    border: 2px solid var(--bev-lo);
+    background:
+        radial-gradient(circle at 50% 60%, color-mix(in srgb, var(--dirt) 45%, transparent), transparent 72%), #160f08;
+}
+.cr-nav {
+    width: 38px;
+    height: 38px;
+    border: 2px solid;
+    border-color: var(--bev-hi) var(--bev-lo) var(--bev-lo) var(--bev-hi);
+    background: var(--tile);
+    color: var(--ink);
+    font-size: 12px;
+}
+.cr-nav:hover,
+.cr-nav:focus-visible {
+    color: var(--accent);
+}
+.cr-text b {
+    font: 14px var(--pixel);
+    color: var(--ink);
+}
+.cr-count {
+    display: block;
+    margin-top: 4px;
+    font: 11px var(--pixel);
+    color: var(--dim);
+}
+@media (max-width: 460px) {
+    .cr-card {
+        grid-template-columns: auto 1fr auto;
+        justify-items: center;
+    }
+    .cr-text {
+        grid-column: 1 / -1;
+    }
+}
+.cr-meta {
+    display: block;
+    font-size: 13px;
+    color: var(--accent2);
+}
+.cr-text p,
+.cr-note {
+    margin: 2px 0 0;
+    font-size: 14px;
+    color: var(--dim);
+}
+.cr-note {
+    margin: 0 0 16px;
+}
+.ht-page {
+    min-height: 220px;
+}
+.ht-pager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    margin: 6px 0 14px;
+}
+.ht-step {
+    min-width: 15em;
+    text-align: center;
+    font: 12px var(--pixel);
+    color: var(--dim);
+}
+.cave-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 8px;
+    max-height: 55vh;
+    overflow-y: auto;
+}
+.cave-grid button {
+    justify-content: flex-start;
+    padding: 10px;
+    font:
+        13px/1.3 "Chakra Petch",
+        sans-serif;
+}
+.cave-grid b {
+    font: 15px var(--pixel);
+    color: var(--accent);
+    margin-right: 8px;
+}
+.cave-grid button.bonus b {
+    color: var(--gem);
+}
+
+/* ---- Intro card ------------------------------------------------------------------------------ */
+#intro {
+    position: fixed;
+    top: calc(var(--hud) + 14%);
+    left: 50%;
+    transform: translate(-50%, -8px);
+    text-align: center;
+    pointer-events: none;
+    opacity: 0;
+    transition:
+        opacity 0.3s steps(3),
+        transform 0.3s steps(3);
+    padding: 14px 26px;
+    border-width: 3px;
+    max-width: 92vw;
+    box-shadow: 6px 6px 0 #0009;
+}
+#intro.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+}
+:is(#pause, #sheet).open ~ #intro {
+    opacity: 0;
+}
+#intro-num {
+    font: 12px var(--pixel);
+    color: var(--accent2);
+    margin: 0;
+}
+#intro-name {
+    font: 700 clamp(20px, 4vmin, 32px) / 1.2 var(--pixel);
+    color: var(--accent);
+    margin: 8px 0;
+    text-shadow: 0 3px 0 var(--bev-lo);
+}
+#intro-facts {
+    margin: 0;
+    color: var(--ink);
+    font-size: 15px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ls-boulder,
+    .ls-gem,
+    .ls-tip,
+    #flash.on,
+    #hud.open .h-need,
+    #hud.low-time .h-time {
+        animation: none;
+    }
+    #intro {
+        transition: none;
+    }
+}

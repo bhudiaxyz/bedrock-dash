@@ -1,0 +1,288 @@
+/**
+ * check — headless asserts over the pure core (npm run check).
+ *
+ * Purpose
+ *   Proves the generated caves are fair and the rules behave, without a browser. Runs under
+ *   Node's native TypeScript support with scripts/ts-resolve.mjs for extensionless imports.
+ *
+ * Operations
+ *   1. Generated caves 1-200: right size, steel border, one inbox and one exit, the exit
+ *      reachable, the quota under the reachable gems, no creature near the start, intermissions
+ *      every fifth cave, the same cave from the same number, and each mechanic not before its cave.
+ *   2. The difficulty curve never eases, saturates at cave 50 and steps up each band.
+ *   3. Rules, on small ASCII labs: the inbox hatches; boulders fall, roll off round things and
+ *      crush; walking under a resting boulder is safe; pushing; digging and snapping; hunters
+ *      hug the left wall and explode next to the digger; gem bugs explode into nine gems;
+ *      the quota opens the exit and the exit completes the cave with a time bonus; amoeba
+ *      boxed in turns to gems; magic walls turn boulders to gems; the clock runs out; lives run
+ *      out into game over; intermission deaths are free; extra life every 500.
+ *   4. Voxel characters: the face builder emits only air-facing faces.
+ *   5. GPU tiers on real devices' renderer strings, and the governor.
+ *
+ * Usage
+ *   npm run check (exits non-zero on the first failure).
+ *
+ * See also: core/game.ts, world/caves.ts; CONTRIBUTING.md "10. Checks and tooling".
+ */
+import assert from "node:assert/strict";
+import { caveFor, generate, MINI, parseCave, reachable, SIZE, START_SAFE, T } from "../src/world/caves";
+import { Game, TICK, type GameEvent, type Input } from "../src/core/game";
+import { difficulty, isIntermission, MAX_DIFFICULTY_AT, MECHANICS, type Difficulty } from "../src/core/difficulty";
+import { voxelFaces } from "../src/render/characters";
+import { classifyGpu, Governor, type Tier } from "../src/render/tier";
+
+const none: Input = { up: false, down: false, left: false, right: false, snap: false };
+const go = (k: keyof Input, snap = false): Input => ({ ...none, [k]: true, snap });
+
+// 1. Generated caves.
+{
+    const t0 = performance.now();
+    for (let n = 0; n < 200; n++) {
+        const cv = generate(n);
+        const { w, h, cells } = cv;
+        const size = isIntermission(n) ? MINI : SIZE;
+        assert.equal(cv.intermission, isIntermission(n));
+        assert.deepEqual([w, h], [size.w, size.h], `cave ${n + 1}: size`);
+        for (let c = 0; c < w; c++) assert.ok(cells[c] === T.STEEL && cells[(h - 1) * w + c] === T.STEEL);
+        for (let r = 0; r < h; r++) assert.ok(cells[r * w] === T.STEEL && cells[r * w + w - 1] === T.STEEL);
+        assert.equal(cells.filter((t) => t === T.INBOX).length, 1, `cave ${n + 1}: one inbox`);
+        assert.equal(cells.filter((t) => t === T.EXIT).length, 1, `cave ${n + 1}: one exit`);
+        const seen = reachable(cv);
+        assert.ok(seen[cv.exit.r * w + cv.exit.c], `cave ${n + 1}: exit unreachable`);
+        let found = 0;
+        for (let i = 0; i < cells.length; i++) if (seen[i] && cells[i] === T.GEM) found++;
+        assert.ok(cv.need + 3 <= found, `cave ${n + 1}: quota ${cv.need} vs ${found} reachable gems`);
+        for (let i = 0; i < cells.length; i++) {
+            if (cells[i] !== T.HUNTER && cells[i] !== T.GEMBUG && cells[i] !== T.AMOEBA) continue;
+            const d = Math.max(Math.abs((i % w) - cv.start.c), Math.abs(Math.floor(i / w) - cv.start.r));
+            assert.ok(d >= START_SAFE, `cave ${n + 1}: a creature starts next to the inbox`);
+        }
+        assert.ok(cv.time > 0 && cv.need > 0 && cv.name.length > 0);
+    }
+    assert.deepEqual(generate(7).cells, caveFor(7).cells, "the same cave every time");
+    const has = (n: number, t: number) => generate(n).cells.includes(t);
+    for (let n = 0; n < MECHANICS.hunters; n++) assert.ok(!has(n, T.HUNTER), "no hunters before their cave");
+    for (let n = 0; n < MECHANICS.gembugs; n++) assert.ok(!has(n, T.GEMBUG), "no gem bugs before their cave");
+    for (let n = 0; n < MECHANICS.amoeba; n++) assert.ok(!has(n, T.AMOEBA), "no amoeba before its cave");
+    for (let n = 0; n < MECHANICS.magic; n++) assert.ok(!has(n, T.MAGIC), "no magic wall before its cave");
+    for (const [k, t] of [
+        ["hunters", T.HUNTER],
+        ["gembugs", T.GEMBUG],
+        ["amoeba", T.AMOEBA],
+        ["magic", T.MAGIC],
+    ] as const)
+        assert.ok(has(MECHANICS[k], t), `${k} arrive in their debut cave`);
+    assert.ok(
+        [10, 11, 12, 13, 15, 16, 17, 18].some((n) => has(n, T.AMOEBA)),
+        "amoeba appears"
+    );
+    assert.ok(
+        [10, 11, 12, 13, 15, 16, 17, 18].some((n) => has(n, T.MAGIC)),
+        "magic walls appear"
+    );
+    console.log(`  generated caves 1-200 in ${(performance.now() - t0).toFixed(0)} ms`);
+}
+
+// 2. The difficulty curve.
+{
+    const harder: (keyof Difficulty)[] = ["t", "boulders", "space", "walls", "hunters", "gembugs", "need"];
+    const easier: (keyof Difficulty)[] = ["time"];
+    for (let n = 1; n < MAX_DIFFICULTY_AT + 10; n++) {
+        const a = difficulty(n - 1),
+            b = difficulty(n);
+        for (const k of harder) assert.ok(b[k] >= a[k], `${k} eased at cave ${n + 1}`);
+        for (const k of easier) assert.ok(b[k] <= a[k], `${k} eased at cave ${n + 1}`);
+    }
+    assert.deepEqual(difficulty(MAX_DIFFICULTY_AT - 1), difficulty(MAX_DIFFICULTY_AT + 20), "saturates at 50");
+    const step = difficulty(5).t - difficulty(4).t,
+        creep = difficulty(4).t - difficulty(3).t;
+    assert.ok(step > 2 * creep, "each band is a clear step up");
+}
+
+// 3. Rules.
+function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
+    const g = new Game(0);
+    g.load(0, parseCave(rows, o));
+    const events: GameEvent[] = [];
+    g.onEvent = (e) => events.push(e);
+    const run = (inp: Input, ticks: number) => {
+        for (let i = 0; i < ticks; i++) g.tick(inp);
+    };
+    // Start with the digger already out of the inbox, so the labs' rocks move on cue.
+    const s = g.cave.start;
+    g.cells[s.r * g.w + s.c] = T.PLAYER;
+    g.alive = true;
+    return { g, events, run, at: (c: number, r: number) => g.cells[r * g.w + c] };
+}
+{
+    const g = new Game(0);
+    g.load(0, parseCave(["WWWWW", "WP..W", "WWWWW"]));
+    const events: GameEvent[] = [];
+    g.onEvent = (e) => events.push(e);
+    for (let i = 0; i < 16; i++) g.tick(none);
+    assert.ok(g.alive && events.includes("born"), "the inbox hatches into the digger");
+    assert.equal(g.cells[1 * g.w + 1], T.PLAYER);
+}
+{
+    // A boulder resting on the digger's head is safe...
+    const { g, run } = lab(["WWWWW", "W o W", "W P W", "WWWWW"]);
+    run(none, 3);
+    assert.equal(g.phase, "play", "a resting boulder doesn't crush");
+}
+{
+    // ...but one that is falling crushes: snap away the dirt holding it up.
+    const { g, run } = lab(["WWWWW", "W o W", "W . W", "W P W", "WWWWW"]);
+    run(go("up", true), 1);
+    run(none, 2);
+    assert.equal(g.phase, "dead", "a falling boulder crushes the digger");
+}
+{
+    // Rolling: a boulder on a boulder rolls off into the clear side.
+    const { run, at } = lab(["WWWWWW", "W.o  W", "W.o  W", "W.W.PW", "WWWWWW"]);
+    run(none, 1);
+    assert.equal(at(3, 1), T.BOULDER, "rolled right off the boulder below");
+    run(none, 2);
+    assert.equal(at(3, 2), T.BOULDER, "then fell");
+}
+{
+    // Digging, collecting, pushing.
+    const { g, events, run, at } = lab(["WWWWWWWW", "WP.do  W", "WWWWWWWW"], { need: 5 });
+    run(go("right"), 1);
+    assert.ok(events.includes("dig") && g.pc === 2, "digs and steps into dirt");
+    run(go("right"), 1);
+    assert.equal(g.got, 1, "collects a gem");
+    assert.equal(g.score, 10);
+    for (let i = 0; i < 80 && at(5, 1) !== T.BOULDER; i++) run(go("right"), 1);
+    assert.equal(at(5, 1), T.BOULDER, "pushes a boulder into space");
+    assert.equal(g.pc, 4);
+}
+{
+    // Snap: grab a gem without moving.
+    const { g, run, at } = lab(["WWWWW", "WPd.W", "WWWWW"], { need: 5 });
+    run(go("right", true), 1);
+    assert.ok(g.got === 1 && g.pc === 1 && at(2, 1) === T.SPACE, "snap takes the gem in place");
+    assert.equal(g.gotAt, g.clock, "the pickup time is recorded (the view's cheer)");
+}
+{
+    // A hunter in a clear loop follows the left-hand wall; meeting the digger, it explodes.
+    const { g, run } = lab(["WWWWWWWWW", "W       W", "W WWWWW W", "Wf      W", "WWWWWWWWW", "WP.WWWWWW", "WWWWWWWWW"]);
+    run(none, 30);
+    assert.ok(g.cells.includes(T.HUNTER), "the hunter keeps patrolling");
+    assert.equal(g.phase, "play");
+}
+{
+    const { g, run } = lab(["WWWWWWW", "WP  f W", "WWWWWWW"]);
+    run(none, 6);
+    assert.equal(g.phase, "dead", "a hunter next to the digger explodes and takes it with it");
+}
+{
+    // A gem bug crushed by a boulder bursts into nine gems.
+    const { run, g } = lab(["WWWWW", "W o W", "W   W", "W   W", "W.b.W", "W...W", "WP..W", "WWWWW"]);
+    g.aux[4 * g.w + 2] = 0; // facing up, toward the falling boulder
+    run(none, 12);
+    assert.ok(g.cells.filter((t) => t === T.GEM).length >= 6, "a gem bug blast leaves gems");
+}
+{
+    // Collect the quota: the exit opens; walk in: complete, then the clock pays out.
+    const { g, events, run } = lab(["WWWWWWW", "WPdd.XW", "WWWWWWW"], { need: 2 });
+    run(go("right"), 2);
+    assert.ok(g.exitOpen && events.includes("open"), "the quota opens the exit");
+    run(go("right"), 2);
+    assert.equal(g.phase, "complete", "the open exit completes the cave");
+    const before = g.score;
+    run(none, 80);
+    assert.ok(g.score > before, "time left is paid out");
+    run(none, 10);
+    assert.equal(g.n, 1, "the next cave loads");
+}
+{
+    // A closed exit is a wall.
+    const { g, run } = lab(["WWWWWW", "WP.XdW", "WWWWWW"], { need: 1 });
+    run(go("right"), 4);
+    assert.equal(g.phase, "play");
+    assert.equal(g.pc, 2, "the closed exit blocks");
+}
+{
+    // Amoeba boxed in by brick turns into gems.
+    const { g, events, run } = lab(["WWWWWW", "W#a#.W", "W###.W", "WP...W", "WWWWWW"]);
+    run(none, 1);
+    assert.ok(events.includes("amoeba") && !g.cells.includes(T.AMOEBA), "enclosed amoeba turns to gems");
+    assert.ok(g.cells.includes(T.GEM));
+}
+{
+    // A boulder through an active magic wall comes out as a gem.
+    const { g, run, at } = lab(["WWWWW", "W o W", "W   W", "W M W", "W   W", "WWWWW", "WP..W", "WWWWW"]);
+    run(none, 6);
+    assert.equal(g.magic, "active", "the falling boulder wakes the wall");
+    assert.equal(at(2, 4), T.GEM, "and drops out the bottom as a gem");
+}
+{
+    // The clock runs out: the digger explodes. Lives run out: game over.
+    const { g, events, run } = lab(["WWWWW", "WP..W", "WWWWW"]);
+    g.time = 0.3;
+    run(none, 4);
+    assert.ok(events.includes("timeout") && g.phase === "dead", "out of time");
+    assert.equal(g.lives, 2);
+    g.lives = 0;
+    run(none, Math.ceil(2.4 / TICK));
+    assert.equal(g.phase, "over", "no lives left: game over");
+}
+{
+    // Dying in an intermission costs nothing and moves on.
+    const { g, run } = lab(["WWWWWWW", "WP  f W", "WWWWWWW"], { intermission: true });
+    run(none, 6);
+    assert.equal(g.phase, "dead");
+    run(none, Math.ceil(2.4 / TICK));
+    assert.ok(g.lives === 3 && g.n === 1, "intermission death is free and moves on");
+}
+{
+    // Extra life every 500 points.
+    const { g, events, run } = lab(["WWWWW", "WPd.W", "WWWWW"], { need: 5 });
+    g.score = 495;
+    run(go("right"), 1);
+    assert.ok(events.includes("extra") && g.lives === 4, "extra life at 500");
+}
+
+// 4. Voxel characters: only faces exposed to air are emitted, glow voxels go to their own set.
+{
+    const one = voxelFaces([[0, 0, 0, 1, 1, 1, 0xffffff]]);
+    assert.equal(one.solid.pos.length, 6 * 6 * 3, "a lone voxel has 6 faces");
+    const two = voxelFaces([
+        [0, 0, 0, 2, 1, 1, 0xffffff],
+        [1, 0, 0, 1, 1, 1, 0xff0000, 2],
+    ]);
+    assert.equal(two.solid.pos.length / 18, 5, "shared face hidden, painted voxel replaced");
+    assert.equal(two.glow.pos.length / 18, 5, "glow voxel has its own faces");
+    assert.equal(voxelFaces([[0, 0, 0, 3, 3, 3, 0xffffff]]).solid.pos.length / 18, 54, "3³ cube: surface only");
+}
+
+// 5. GPU tiers, on the renderer strings real devices report (WebGL UNMASKED_RENDERER_WEBGL).
+{
+    const tier = (renderer: string, mobile: boolean, cores = 8, memGB?: number) =>
+        classifyGpu({ renderer, mobile, cores, memGB });
+    const cases: [string, Tier][] = [
+        [tier("Adreno (TM) 730", true), "mobile-high"],
+        [tier("Samsung Xclipse 920", true), "mobile-high"],
+        [tier("Apple GPU", true, 6), "mobile-high"],
+        [tier("Adreno (TM) 640", true), "mid"],
+        [tier("Mali-G76 MP12", true), "mid"],
+        [tier("Adreno (TM) 618", true), "low"],
+        [tier("PowerVR Rogue GE8320", true, 8), "low"],
+        [tier("ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)", false), "high"],
+        [tier("ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)", false), "mid"],
+        [tier("ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)", false), "low"],
+        [tier("Apple GPU", false, 8), "high"],
+        [tier("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)", false), "low"],
+        [tier("Adreno (TM) 730", true, 8, 2), "low"],
+    ];
+    cases.forEach(([got, want], i) => assert.equal(got, want, `tier case ${i}`));
+    let steps = 0;
+    const gov = new Governor(() => ++steps < 3);
+    for (let i = 0; i < 200; i++) gov.frame(16.7);
+    for (let i = 0; i < 90; i++) gov.frame(33.4);
+    assert.equal(steps, 0, "smooth or 30 fps-capped frames never degrade");
+    for (let i = 0; i < 200; i++) gov.frame(50);
+    assert.equal(steps, 3, "slow frames step down, then stop when nothing is left");
+}
+
+console.log("check: all passed");

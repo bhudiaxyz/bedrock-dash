@@ -1,0 +1,178 @@
+/**
+ * Models — shared object geometry (voxel boulders, cut gems), and Help's animated objects.
+ *
+ * Purpose
+ *   One source for the shapes the caves use, so How to play's previews look exactly like play.
+ *
+ * Operations
+ *   - boulderGeometries(): BOULDER_VARIANTS lumpy voxel boulders, each a seeded, noise-dented
+ *     sphere of 1/8 voxels with lit tops and dark undersides (vertex colours, tinted per cave).
+ *   - gemGeometries(): two cuts, a brilliant (a faceted lathe) and an octahedron, flat-shaded so
+ *     the facets catch the light as they turn.
+ *   - glowTexture(): a soft radial dot for the additive halo behind each gem.
+ *   - propModel(id): a little turntable model for How to play, posed like a Character:
+ *       boulder rolls, gem spins and glows, amoeba wobbles, magic wall shimmers, exit flashes.
+ *   - OBJECTS: Help's text for each (name, tag line, description).
+ *
+ * See also: render/view.ts (instancing), render/preview.ts; CONTRIBUTING.md "7. Rendering".
+ */
+import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { COLORS, hdr, PALETTES } from "../core/palette";
+import { rng } from "../core/random";
+import { voxelGeometry, type Box, type Character } from "./characters";
+import { caveTiles } from "./paint";
+
+export const BOULDER_VARIANTS = 4;
+/** Gem glow strength (bloom picks up anything above 1). */
+export const GEM_GLOW = 1.9;
+
+export function boulderGeometries() {
+    return Array.from({ length: BOULDER_VARIANTS }, (_, v) => {
+        const r = rng(7001 + v * 131);
+        // A few random dents and bulges on a sphere of radius ~3.7 voxels.
+        const bumps = Array.from({ length: 6 }, () => {
+            const a = r() * Math.PI * 2,
+                b = Math.acos(2 * r() - 1);
+            return [Math.sin(b) * Math.cos(a), Math.cos(b), Math.sin(b) * Math.sin(a), (r() - 0.5) * 1.4];
+        });
+        const boxes: Box[] = [];
+        for (let x = -4; x < 4; x++)
+            for (let y = -4; y < 4; y++)
+                for (let z = -4; z < 4; z++) {
+                    const p = [x + 0.5, y + 0.5, z + 0.5];
+                    const d = Math.hypot(p[0], p[1] * 1.08, p[2]);
+                    if (!d) continue;
+                    let rad = 3.75;
+                    for (const [bx, by, bz, k] of bumps)
+                        rad += k * Math.max(0, (p[0] * bx + p[1] * by + p[2] * bz) / d) ** 4;
+                    if (d > rad) continue;
+                    // Lit from above-left, darker below; a speckle so every voxel reads.
+                    const lit = 0.72 + 0.22 * ((p[1] - p[0] * 0.4) / 4) + (r() - 0.5) * 0.16;
+                    const c = new THREE.Color(0xb8b0a4).multiplyScalar(Math.max(0.35, lit));
+                    boxes.push([x, y, z, 1, 1, 1, c.getHex()]);
+                }
+        return voxelGeometry(boxes, [0, 0, 0]);
+    });
+}
+
+export function gemGeometries() {
+    const brilliant = new THREE.LatheGeometry(
+        [
+            new THREE.Vector2(0, -0.36),
+            new THREE.Vector2(0.3, 0.04),
+            new THREE.Vector2(0.21, 0.17),
+            new THREE.Vector2(0, 0.17),
+        ],
+        8
+    ).toNonIndexed();
+    brilliant.computeVertexNormals();
+    const octa = new THREE.OctahedronGeometry(0.26).scale(1, 1.35, 1);
+    return [brilliant, octa];
+}
+
+export function glowTexture() {
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d")!;
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, "rgba(255,255,255,0.9)");
+    grad.addColorStop(0.35, "rgba(255,255,255,0.3)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+}
+
+export type PropId = "boulder" | "gem" | "amoeba" | "magic" | "exit";
+
+export const OBJECTS: { id: PropId; name: string; meta: string; blurb: string }[] = [
+    {
+        id: "boulder",
+        name: "Boulder",
+        meta: "falls and rolls",
+        blurb: "Falls when nothing holds it up, and rolls off anything round. One resting on your head is fine; one landing on you is not. Push it sideways into a gap.",
+    },
+    {
+        id: "gem",
+        name: "Gem",
+        meta: "collect the quota",
+        blurb: "Falls and rolls like a boulder, and hurts just as much. Collect the number the top bar asks for; extras score more.",
+    },
+    {
+        id: "exit",
+        name: "Exit",
+        meta: "the way out",
+        blurb: "Looks like the steel border until the quota is met, then it flashes. Walk in: every second left on the clock is paid as points.",
+    },
+    {
+        id: "amoeba",
+        name: "Amoeba",
+        meta: "from cave 4",
+        blurb: "Spreads through dirt and space, slowly, then fast. Box it in and it turns to gems; let it grow too big and it turns to boulders. Creatures explode on touching it.",
+    },
+    {
+        id: "magic",
+        name: "Magic wall",
+        meta: "from cave 6",
+        blurb: "Wakes up when something falls on it. For a while, boulders dropping through come out as gems, and gems as boulders. Then it goes dead for good.",
+    },
+];
+
+/** A Help preview model, centred on the origin's cell like a 1 × 1 character. */
+export function propModel(id: PropId): Character {
+    const group = new THREE.Group();
+    const th = PALETTES[0];
+    const holder = new THREE.Group();
+    holder.position.y = 0.5;
+    group.add(holder);
+    group.scale.setScalar(1.6);
+    if (id === "boulder") {
+        const m = new THREE.Mesh(
+            boulderGeometries()[0],
+            new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })
+        );
+        holder.add(m);
+        return { group, pose: (s) => ((m.rotation.z = -s.t * 1.5), (holder.position.x = 0)) };
+    }
+    if (id === "gem") {
+        const mat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.2, toneMapped: false });
+        const m = new THREE.Mesh(gemGeometries()[0], mat);
+        holder.add(m);
+        return {
+            group,
+            pose: (s) => {
+                m.rotation.y = s.t * 1.6;
+                m.rotation.x = Math.sin(s.t * 1.1) * 0.25;
+                const k = 0.85 + 0.15 * Math.sin(s.t * 5);
+                mat.color.copy(hdr(th.gem, GEM_GLOW * k));
+                mat.emissive.copy(mat.color).multiplyScalar(0.4);
+            },
+        };
+    }
+    const tiles = caveTiles(th, 1);
+    const cube = new RoundedBoxGeometry(0.96, 0.96, 0.96, 2, 0.05);
+    if (id === "amoeba") {
+        const m = new THREE.Mesh(
+            cube,
+            new THREE.MeshStandardMaterial({ map: tiles.amoeba, emissive: th.amoeba, emissiveIntensity: 0.25 })
+        );
+        holder.add(m);
+        return {
+            group,
+            pose: (s) => m.scale.set(1 + Math.sin(s.t * 3) * 0.06, 1 + Math.sin(s.t * 3 + 2) * 0.06, 1),
+        };
+    }
+    if (id === "magic") {
+        const mat = new THREE.MeshStandardMaterial({
+            map: tiles.magic,
+            emissive: 0xffffff,
+            emissiveMap: tiles.magicGlow,
+        });
+        holder.add(new THREE.Mesh(cube, mat));
+        return { group, pose: (s) => (mat.emissiveIntensity = 0.4 + 0.6 * Math.abs(Math.sin(s.t * 3))) };
+    }
+    const mat = new THREE.MeshStandardMaterial({ map: tiles.steel, emissive: COLORS.exit, emissiveIntensity: 0 });
+    holder.add(new THREE.Mesh(cube, mat));
+    return { group, pose: (s) => (mat.emissiveIntensity = Math.floor(s.t * 4) % 2 ? 0.9 : 0.1) };
+}

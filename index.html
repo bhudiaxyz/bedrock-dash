@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en" style="background: #100c08">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta
+            name="description"
+            content="Dig the dirt, grab the gems, dodge the boulders, beat the clock. A voxel homage to the 1984 classic."
+        />
+        <title>Bedrock Dash</title>
+        <meta name="theme-color" content="#100c08" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content="Bedrock Dash" />
+        <meta
+            property="og:description"
+            content="Endless generated caves of falling boulders, glowing gems and wall-hugging bugs."
+        />
+        <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=Chakra+Petch:wght@400;600&display=swap"
+            rel="stylesheet"
+        />
+        <!-- Before styles.css arrives (it loads with the JS): a dark page, a centred splash, no dialogs. -->
+        <style>
+            body {
+                margin: 0;
+                color: #f4ecd8;
+                font-family: system-ui, sans-serif;
+                text-align: center;
+            }
+            #pause,
+            #sheet,
+            #touch,
+            .ls-menu {
+                display: none;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="app"></div>
+        <div id="flash" aria-hidden="true"></div>
+
+        <div id="hud" hidden>
+            <div class="h-strip">
+                <div class="h-cell h-need" title="Gems still needed"><span class="h-gem" aria-hidden="true"></span><span id="h-need">00</span></div>
+                <div class="h-cell" title="Points per gem"><span class="h-k">worth</span><span id="h-value">0</span></div>
+                <div class="h-cell" title="Gems collected"><span class="h-k">got</span><span id="h-got">00</span></div>
+                <div class="h-cell h-time" title="Seconds left"><span class="h-k">time</span><span id="h-time">000</span></div>
+                <div class="h-cell" title="Score"><span id="h-score">000000</span></div>
+                <div class="h-cell h-wide" title="Best score"><span class="h-k">best</span><span id="h-best">000000</span></div>
+                <div class="h-cell" title="Lives left"><span class="h-k">lives</span><span id="h-lives">3</span></div>
+            </div>
+            <div class="h-name"><span id="h-name"></span></div>
+            <div id="h-msg" role="status" aria-live="polite"></div>
+        </div>
+
+        <div id="touch">
+            <div id="t-stick" aria-label="Joypad: move and dig"></div>
+            <button data-k="snap" aria-label="Grab: hold with the joypad to dig or grab without moving">◆</button>
+            <button id="t-pause" aria-label="Pause">❚❚</button>
+        </div>
+
+        <div id="boot">
+            <div class="ls-bg" aria-hidden="true"></div>
+            <div class="ls-frame">
+                <div class="ls-emblem" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="112" height="112" shape-rendering="crispEdges">
+                    <g class="ls-boulder">
+                        <path fill="#6a6258" d="M6 1h4v1h1v1h1v3h-1v1h-1v1H6V7H5V6H4V3h1V2h1z" />
+                        <path fill="#9a9084" d="M6 2h3v1h1v2H9v1H6V5H5V3h1z" />
+                        <path fill="#d0c8b8" d="M6 2h2v1H6zM5 3h1v1H5z" />
+                        <path fill="#3a342e" d="M10 6h1v1h-1zM7 7h3v1H7z" />
+                    </g>
+                    <path fill="#a0622d" d="M0 8h16v2H0z" />
+                    <path fill="#6a3e1a" d="M1 9h1v1H1zM5 8h1v1H5zM9 9h2v1H9zM13 8h1v1h-1z" />
+                    <path fill="#d08a4a" d="M3 8h1v1H3zM11 8h1v1h-1zM15 9h1v1h-1z" />
+                    <g class="ls-gem">
+                        <path fill="#3a9ab0" d="M6 11h4v1h1v1h-1v1H9v1H7v-1H6v-1H5v-1h1z" />
+                        <path fill="#aaffee" d="M6 11h2v1h1v1H8v1H7v-1H6v-1H5v-1h1z" />
+                        <path fill="#ffffff" d="M6 11h1v1H6z" />
+                    </g>
+                </svg>
+                </div>
+                <h1 class="ls-title"><span>Bedrock</span> <span>Dash</span></h1>
+                <p class="ls-sub" role="status" aria-live="polite">Dig the dirt. Grab the gems. Mind the boulders.</p>
+                <div class="ls-pips" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                <p class="ls-tip">Loading&hellip;</p>
+                <nav class="ls-menu" aria-label="Main menu"></nav>
+                <p class="ls-best"></p>
+                <p class="ls-controls"></p>
+                <p class="ls-homage">A voxel homage to the 1984 classic by Peter Liepa and Chris Gray.</p>
+            </div>
+        </div>
+
+        <div id="pause" data-kind="pause">
+            <div class="panel" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+                <h2 id="pause-title">Paused</h2>
+                <p class="p-score"></p>
+                <nav></nav>
+                <div class="controls">
+                    <h3>Controls</h3>
+                    <div class="bindings"></div>
+                </div>
+            </div>
+        </div>
+
+        <div id="sheet">
+            <div class="panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+                <h2 id="sheet-title"></h2>
+                <div class="sheet-body"></div>
+                <nav class="sheet-actions"></nav>
+            </div>
+        </div>
+
+        <div id="intro" aria-live="polite">
+            <p id="intro-num"></p>
+            <h2 id="intro-name"></h2>
+            <p id="intro-facts"></p>
+        </div>
+
+        <script type="module" src="/src/main.ts"></script>
+    </body>
+</html>
