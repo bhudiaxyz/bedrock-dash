@@ -221,7 +221,7 @@ function onEvent(e: GameEvent, c: number, r: number) {
         message("The exit is open!");
     }
     if (e === "dig") view.burst(c, r, COLORS.dust, 4, 1.6, 2);
-    if (e === "thud" && r > 0) view.burst(c, r + 0.4, COLORS.dust, 6, 1.4, 2);
+    if (e === "thud") view.burst(c, r + 0.4, COLORS.dust, 6, 1.4, 2);
     if (e === "boom") {
         const isGem = g.cells[r * g.w + c] === T.BOOM_GEM;
         view.burst(c, r, isGem ? COLORS.boomGem : COLORS.boom, 70, 7);

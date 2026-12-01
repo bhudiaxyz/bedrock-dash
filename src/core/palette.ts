@@ -273,7 +273,6 @@ export const COLORS = {
     boom: 0xffa040,
     boomGem: 0x9af8ff,
     exit: 0xfff07a,
-    exitClosed: 0x5a6070,
     magic: 0xc07aff,
     /** Dig and landing dust (dim, so additive sparks stay under the bloom threshold). */
     dust: 0x5a4632,

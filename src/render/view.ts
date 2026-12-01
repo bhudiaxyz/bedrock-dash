@@ -16,7 +16,7 @@
  *     variants, two gem cuts and their glow halos, explosions), the inbox and exit blocks, and
  *     the creature pools (render/characters.ts), painted in the cave's own colours.
  *   - sync(game, dt): rebuilds on a new cave; re-lays the still layers (steel, brick, dirt,
- *     magic) only when the game has ticked; poses every mover each frame, interpolated between
+ *     magic) only when the game has ticked or reloaded; poses every mover each frame, interpolated between
  *     ticks by game.alpha and each cell's dx / dy; animates gems (a slow tumble, a flicker, a
  *     glow), amoeba (wobble), explosions, the magic wall, inbox and exit; poses the digger and
  *     creatures; moves the camera; renders. The digger turns side-on and leans into a boulder
@@ -40,8 +40,8 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { BOOM_TICKS, INBOX_TICKS, type Game } from "../core/game";
-import { COLORS, hdr, themeFor, type Theme } from "../core/palette";
+import { BOOM_TICKS, INBOX_TICKS, TICK, type Game } from "../core/game";
+import { COLORS, hdr, themeFor } from "../core/palette";
 import { rng } from "../core/random";
 import { T, type Cave } from "../world/caves";
 import { Effects } from "../fx/effects";
@@ -90,7 +90,7 @@ export class View {
     private level = new THREE.Group();
     private built: Cave | null = null;
     private builtTicks = -1;
-    private theme!: Theme;
+    private builtCells: Uint8Array | null = null;
     private caveTex: THREE.Texture[] = [];
     private glowTex = glowTexture();
     // Per-cave handles, set by build().
@@ -123,6 +123,10 @@ export class View {
     private col = new THREE.Color();
     /** Instances laid this frame, per mesh (reused, so the frame loop doesn't allocate). */
     private counts = new Map<THREE.InstancedMesh, number>();
+    private used: Record<CreatureKind, number> = { hunter: 0, gembug: 0 };
+    /** Layers posed every frame, and the still ones re-laid only after a tick or a reload. */
+    private movers: THREE.InstancedMesh[] = [];
+    private stills: THREE.InstancedMesh[] = [];
     private ao?: GTAOPass;
     private bloom?: UnrealBloomPass;
     private dprScale = 1;
@@ -265,8 +269,10 @@ export class View {
         const t = g.clock;
         const a = Math.min(1, g.alpha);
         const { w, cells, aux, dx, dy } = g;
-        const still = g.ticks !== this.builtTicks;
+        // Still layers are re-laid when the game has ticked, or reloaded (a restart resets ticks).
+        const still = g.ticks !== this.builtTicks || g.cells !== this.builtCells;
         this.builtTicks = g.ticks;
+        this.builtCells = g.cells;
         const counts = this.counts;
         counts.clear();
         const put = (mesh: THREE.InstancedMesh, m4: THREE.Matrix4, col?: THREE.Color) => {
@@ -275,7 +281,8 @@ export class View {
             if (col) mesh.setColorAt(k, col);
             counts.set(mesh, k + 1);
         };
-        const used: Record<CreatureKind, number> = { hunter: 0, gembug: 0 };
+        const used = this.used;
+        used.hunter = used.gembug = 0;
         let digger = false;
         // The boulder the digger is heaving at (it quivers until it gives).
         const pushing = g.act === "push" && g.alive;
@@ -386,10 +393,11 @@ export class View {
                     dg.rotation.y += (face - dg.rotation.y) * turn;
                     if (pushing && (this.pushDust -= dt) <= 0) {
                         this.pushDust = 0.22;
-                        this.effects.burst(x - g.face * 0.25, y - 0.45, hdr(COLORS.dust, 2.2), 3, 1.2, 3);
+                        this.col.setHex(COLORS.dust).multiplyScalar(2.2);
+                        this.effects.burst(x - g.face * 0.25, y - 0.45, this.col, 3, 1.2, 3);
                     }
                     const moving = dx[i] !== 0 || dy[i] !== 0;
-                    if (moving) this.diggerDist += dt / 0.125;
+                    if (moving) this.diggerDist += dt / TICK;
                     const mode: Mode =
                         g.act === "push"
                             ? "push"
@@ -413,17 +421,13 @@ export class View {
         this.digger.group.visible = digger;
         this.lamp.intensity += ((digger ? 4 : 0) - this.lamp.intensity) * Math.min(1, dt * 6);
 
-        const layers = [
-            this.boulders,
-            this.gems,
-            [this.gemGlow, this.amoeba, this.booms],
-            still ? [this.steel, this.brick, this.magic, ...this.dirt] : [],
-        ].flat();
-        for (const mesh of layers) {
+        const flush = (mesh: THREE.InstancedMesh) => {
             mesh.count = counts.get(mesh) ?? 0;
             mesh.instanceMatrix.needsUpdate = true;
             if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-        }
+        };
+        this.movers.forEach(flush);
+        if (still) this.stills.forEach(flush);
 
         // Inbox flashes until it hatches; the exit flashes once open.
         const s = g.cave.start;
@@ -486,6 +490,7 @@ export class View {
         const cv = g.cave;
         this.built = cv;
         this.builtTicks = -1;
+        this.builtCells = null;
         this.effects.clear();
         this.level.traverse((o) => {
             const mesh = o as THREE.Mesh;
@@ -496,7 +501,7 @@ export class View {
         this.level.clear();
         for (const t of this.caveTex) t.dispose();
         this.pools = { hunter: [], gembug: [] };
-        const th = (this.theme = themeFor(cv.n));
+        const th = themeFor(cv.n);
         const seed = (seedOf(cv.name) ^ cv.n) >>> 0;
         const back = backdropTextures(th, seed);
         const tiles = caveTiles(th, seed);
@@ -589,6 +594,8 @@ export class View {
             size,
             false
         );
+        this.movers = [...this.boulders, ...this.gems, this.gemGlow, this.amoeba, this.booms];
+        this.stills = [this.steel, this.brick, this.magic, ...this.dirt];
         const block = (map: THREE.Texture, emissive: number, at: { c: number; r: number }) => {
             const m = new THREE.Mesh(cube.clone(), std({ map, emissive, emissiveIntensity: 0, metalness: 0.4 }));
             m.position.set(this.wx(at.c), this.wy(at.r), 0);

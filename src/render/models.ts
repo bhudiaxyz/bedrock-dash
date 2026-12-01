@@ -133,7 +133,7 @@ export function propModel(id: PropId): Character {
             new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })
         );
         holder.add(m);
-        return { group, pose: (s) => ((m.rotation.z = -s.t * 1.5), (holder.position.x = 0)) };
+        return { group, pose: (s) => void (m.rotation.z = -s.t * 1.5) };
     }
     if (id === "gem") {
         const mat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.2, toneMapped: false });

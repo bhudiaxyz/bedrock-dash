@@ -82,7 +82,6 @@ kbd {
 }
 
 /* A bevelled tile: the shared surface for buttons, panels and the HUD. */
-.tile,
 .menu-btn,
 .panel,
 .panel nav button,

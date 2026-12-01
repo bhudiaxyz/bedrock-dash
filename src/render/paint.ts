@@ -68,15 +68,6 @@ export function canvasTex(size: number | [number, number], paint: (g: Ctx, r: ()
 
 const shade = (r: () => number, k: number) => (r() < 0.5 ? `rgba(0,0,0,${r() * k})` : `rgba(255,255,255,${r() * k})`);
 
-function bevel(g: Ctx) {
-    g.fillStyle = "rgba(255,255,255,0.35)";
-    g.fillRect(0, 0, 16, 1);
-    g.fillRect(0, 0, 1, 16);
-    g.fillStyle = "rgba(0,0,0,0.45)";
-    g.fillRect(0, 15, 16, 1);
-    g.fillRect(15, 0, 1, 16);
-}
-
 // ---- Back wall ----------------------------------------------------------------------------------------
 
 const BW = 512,

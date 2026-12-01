@@ -99,6 +99,7 @@ export function animatePreviews(root: HTMLElement): () => void {
                     for (const t of [
                         (mm as THREE.MeshStandardMaterial).map,
                         (mm as THREE.MeshStandardMaterial).bumpMap,
+                        (mm as THREE.MeshStandardMaterial).emissiveMap,
                     ])
                         t?.dispose();
                     mm.dispose();

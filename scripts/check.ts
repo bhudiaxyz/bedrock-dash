@@ -10,7 +10,7 @@
  *      reachable, the quota under the reachable gems, no creature near the start, intermissions
  *      every fifth cave, the same cave from the same number, and each mechanic not before its cave.
  *   2. The difficulty curve never eases, saturates at cave 50 and steps up each band.
- *   3. Rules, on small ASCII labs: the inbox hatches; boulders fall, roll off round things and
+ *   3. Rules, on small ASCII labs: the inbox hatches, and a blast that catches it is a death; boulders fall, roll off round things and
  *      crush; walking under a resting boulder is safe; pushing; digging and snapping; hunters
  *      hug the left wall and explode next to the digger; gem bugs explode into nine gems;
  *      the quota opens the exit and the exit completes the cave with a time bonus; amoeba
@@ -123,6 +123,15 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     for (let i = 0; i < 16; i++) g.tick(none);
     assert.ok(g.alive && events.includes("born"), "the inbox hatches into the digger");
     assert.equal(g.cells[1 * g.w + 1], T.PLAYER);
+}
+{
+    // A blast that catches the inbox before it hatches is a death, not a cave with no digger.
+    const g = new Game(0);
+    g.load(0, parseCave(["WWWWWWW", "WP    W", "WWWWWWW"]));
+    g.explode(1 * g.w + 2, T.BOOM); // a blast in the cell beside the inbox
+    assert.equal(g.phase, "dead", "an exploded inbox costs a life");
+    for (let i = 0; i < 20; i++) g.tick(none);
+    assert.ok(g.cells.includes(T.INBOX), "and the cave restarts with a fresh inbox");
 }
 {
     // A boulder resting on the digger's head is safe...

@@ -20,7 +20,8 @@
  *       gem bug        the mirror image (hugs the right wall); explodes into nine gems.
  *       amoeba         grows into dirt and space, slowly, then fast after cave.amoebaSlow; boxed in,
  *                      it turns to gems, grown too big (AMOEBA_MAX) it turns to boulders.
- *       explosion      a few ticks of fire, then space (or a gem).
+ *       explosion      a few ticks of fire, then space (or a gem). Steel and the exit survive;
+ *                      catching the digger, or the inbox before it hatches, costs a life.
  *       inbox          flashes for INBOX_TICKS, then the digger appears.
  *       digger         moves, digs dirt, collects gems, pushes a boulder sideways into space
  *                      (one try in PUSH_ODDS a tick), and with snap held grabs or digs the cell
@@ -431,7 +432,7 @@ export class Game {
         } else this.onEvent("gem", c, r);
     }
 
-    /** A 3 × 3 blast (steel and the exit survive). Catching the digger loses a life. */
+    /** A 3 × 3 blast (steel and the exit survive). Catching the digger or its inbox loses a life. */
     explode(center: number, to: typeof T.BOOM | typeof T.BOOM_GEM) {
         const { w, cells } = this;
         const c0 = center % w,
@@ -441,7 +442,8 @@ export class Game {
                 if (c < 0 || r < 0 || c >= w || r >= this.h) continue;
                 const j = r * w + c;
                 if (cells[j] === T.STEEL || cells[j] === T.EXIT) continue;
-                if (cells[j] === T.PLAYER) this.die();
+                // Catching the digger, or the inbox before it hatches (else it never would), is a death.
+                if (cells[j] === T.PLAYER || cells[j] === T.INBOX) this.die();
                 cells[j] = to;
                 this.aux[j] = 0;
                 this.scanned[j] = this.mark;
