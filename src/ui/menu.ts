@@ -14,7 +14,7 @@
  *   - menuNav(dx, dy) / menuSelect() / menuBack(): arrows and gamepad d-pad / stick / A / B
  *     move focus spatially through the top-most menu and press the focused control.
  *   - caveSelectBody(reached, results, onPick): a grid of caves 1 .. reached + 1 with names, and
- *     for cleared ones their stars and best points.
+ *     for cleared ones their stars and best points, and ▶ to watch the best recorded run.
  *   - howToBody(controls) / wireHowTo(): How to play as four pages with a pager: the rules
  *     (HOWTO), the controls, "Rocks, gems & walls" and "Who's down here". The last two are
  *     carousels: one animated preview (render/preview.ts) at a time, ◀ ▶ to step through.
@@ -149,7 +149,13 @@ export function menuBack() {
     return true;
 }
 
-export function caveSelectBody(reached: number, results: Record<string, CaveResult>, onPick: (n: number) => void) {
+export function caveSelectBody(
+    reached: number,
+    results: Record<string, CaveResult>,
+    onPick: (n: number) => void,
+    hasReplay: (n: number) => boolean,
+    onWatch: (n: number) => void
+) {
     const grid = document.createElement("div");
     grid.className = "cave-grid";
     for (let n = 0; n <= reached; n++) {
@@ -164,7 +170,19 @@ export function caveSelectBody(reached: number, results: Record<string, CaveResu
                 : "");
         if (isIntermission(n)) b.classList.add("bonus");
         b.addEventListener("click", () => onPick(n));
-        grid.append(b);
+        const cell = document.createElement("div");
+        cell.className = "cg-cell";
+        cell.append(b);
+        if (hasReplay(n)) {
+            const w = document.createElement("button");
+            w.type = "button";
+            w.className = "cg-watch";
+            w.textContent = "▶";
+            w.setAttribute("aria-label", `Watch your best run of cave ${n + 1}`);
+            w.addEventListener("click", () => onWatch(n));
+            cell.append(w);
+        }
+        grid.append(cell);
     }
     return grid;
 }
@@ -178,8 +196,9 @@ export const HOWTO = `
   <li><b>Push and grab.</b> Walk into a boulder with a gap behind it to push it. Hold grab (Space, or ◆ on touch) to dig or take a gem next to you without stepping in.</li>
   <li><b>Use the creatures.</b> Anything a creature touches goes up with it. Drop a boulder on a gem bug and it bursts into nine gems.</li>
   <li><b>Every fifth cave is a bonus.</b> Dying there costs nothing, and finishing it earns a life.</li>
+  <li><b>Deeper caves add more.</b> Bombs to pick up and drop (E or ✹), keys for locked vaults, conveyors, slime, growing walls and rising floods. See "Rocks, gems &amp; walls".</li>
   <li><b>Look before you dig.</b> Each cave opens zoomed out. Hold Tab (Y on a gamepad, ▦ on touch) to see the whole cave again.</li>
-  <li><b>Earn stars.</b> One for clearing a cave, one for 30% of the clock left, one for five gems over the quota. Choose your difficulty from the main menu.</li>
+  <li><b>Earn stars.</b> One for clearing a cave, one for 30% of the clock left, one for five gems over the quota. Choose your difficulty from the main menu. On Easy, your first death in a cave rewinds a few seconds instead.</li>
 </ol>`;
 
 interface Slide {
@@ -286,8 +305,19 @@ function wireCarousels(root: HTMLElement) {
     }
 }
 
-export function showIntro(n: number, name: string, facts: string) {
-    $("#intro-num").textContent = isIntermission(n) ? `Cave ${n + 1}, a bonus round` : `Cave ${n + 1}, ${bandName(n)}`;
+export function showIntro(n: number, name: string, facts: string, kind = "classic") {
+    $("#intro-num").textContent =
+        kind === "replay"
+            ? `Replay: cave ${n + 1}`
+            : kind !== "classic"
+              ? kind === "rush"
+                  ? "Gem rush"
+                  : kind === "daily"
+                    ? "Today's cave"
+                    : "Custom cave"
+              : isIntermission(n)
+                ? `Cave ${n + 1}, a bonus round`
+                : `Cave ${n + 1}, ${bandName(n)}`;
     $("#intro-name").textContent = name;
     $("#intro-facts").textContent = facts;
     const el = $("#intro");

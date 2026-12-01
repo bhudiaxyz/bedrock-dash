@@ -10,7 +10,9 @@
  *     palette (ochre and brown, purple, olive, slate blue, …), each with its own dirt pattern
  *     (one of ten DIRT_STYLES), brick bond (BRICK_STYLES), steel plate (STEEL_STYLES), back wall
  *     and gem. Cave n takes PALETTES[n % 12], and from the second lap on a seeded hue and
- *     lightness shift and freshly picked styles, so no two caves are quite alike.
+ *     lightness shift and freshly picked styles, so no two caves are quite alike. Depth tells:
+ *     each band darkens and enriches the earth, and the deepest bands mostly glow (glowworm
+ *     walls, spores).
  *   - COLORS: fixed colours (explosions, exit, magic wall, sparks).
  *   - hdr(hex, k): a linear RGB triple scaled above 1, for materials that should bloom.
  *   - applyUiColors(): writes COLORS.ui into CSS custom properties at start-up.
@@ -254,9 +256,11 @@ export function themeFor(n: number): Theme {
     const base = PALETTES[n % PALETTES.length];
     if (n < PALETTES.length) return base;
     const r = rng(n * 7919 + 13);
+    // Deeper bands get darker, richer earth: -0.006 lightness and +0.015 saturation a band.
+    const band = Math.min(9, Math.floor(n / 5));
     const dh = (r() - 0.5) * 0.16,
-        dl = (r() - 0.5) * 0.12;
-    const shift = (hex: number) => new THREE.Color(hex).offsetHSL(dh, 0, dl).getHex();
+        dl = (r() - 0.5) * 0.12 - band * 0.006;
+    const shift = (hex: number) => new THREE.Color(hex).offsetHSL(dh, band * 0.015, dl).getHex();
     const pick = <T>(a: T[]) => a[Math.floor(r() * a.length)];
     return {
         ...base,
@@ -266,6 +270,8 @@ export function themeFor(n: number): Theme {
         dirtStyle: pick(DIRT_STYLES),
         brickStyle: pick(BRICK_STYLES),
         steelStyle: pick(STEEL_STYLES),
+        // The deepest bands (cave 31 on) glow: glowworm-starred walls and drifting spores, mostly.
+        ...(band >= 6 && r() < 0.7 ? { back: "stars" as const, motes: "spores" as const } : {}),
     };
 }
 

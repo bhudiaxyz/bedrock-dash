@@ -1,6 +1,6 @@
 /**
  * HUD — the status strip across the top: gems needed and their value, gems collected, the clock,
- * score, lives, and the cave name; plus a fading message line.
+ * score, lives, bombs carried, the key, and the cave name; plus a fading message line.
  *
  * Purpose
  *   Shows the game state over the canvas as plain DOM, laid out like the classic one-line
@@ -36,9 +36,18 @@ function flag(name: string, on: boolean) {
     $("hud").classList.toggle(name, on);
 }
 
-export function drawHud(g: Game, best: number) {
-    put("h-name", `${g.n + 1}. ${g.cave.name}`);
-    put("h-need", g.exitOpen ? "Exit open" : String(g.left).padStart(2, "0"));
+export function drawHud(g: Game, best: number, kind = "classic") {
+    put(
+        "h-name",
+        kind === "classic" ? `${g.n + 1}. ${g.cave.name}` : kind === "replay" ? `Replay: ${g.cave.name}` : g.cave.name
+    );
+    // Gem rush has no quota: the counter shows gems collected instead.
+    put(
+        "h-need",
+        kind === "rush" ? String(g.got).padStart(2, "0") : g.exitOpen ? "Exit open" : String(g.left).padStart(2, "0")
+    );
+    put("h-bombs", g.bombs ? `✹ ${g.bombs}${g.armed >= 0 ? " armed" : ""}` : "");
+    put("h-key", g.hasKey ? "⚿" : "");
     put("h-value", String(g.exitOpen ? g.cave.bonusValue : g.cave.gemValue));
     put("h-got", String(g.got).padStart(2, "0"));
     put("h-time", String(Math.ceil(g.time)).padStart(3, "0"));

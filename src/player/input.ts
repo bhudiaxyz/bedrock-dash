@@ -11,9 +11,10 @@
  *     nipplejs joypad (four-way: the dominant axis wins past a dead zone) and the #touch
  *     [data-k=snap] grab button, tracked per finger.
  *   - readInput(): the direction most recently pressed and still held (keys), else the stick,
- *     else a gamepad (left stick or d-pad); snap from Space / Shift, the grab button, or pad A / X.
+ *     else a gamepad (left stick or d-pad); snap from Space / Shift, the grab button, or pad A.
  *     A tap shorter than a game tick still counts once (TAP_MS), so quick taps never get lost.
  *     The joypad steps once per flick and only walks when held past STICK_REPEAT_MS.
+ *   - Bombs: E / X, pad X or the touch ✹ button arm one; the press lasts until the next tick.
  *   - overview(): the whole-cave view is wanted (Tab or pad Y held, the touch ▦ button on).
  *   - pollPads(): edge-detected pad buttons (and the stick as a d-pad) for menus and pause.
  *   - consumeTap(): main.ts calls it once a tick has run, so one tap is one step.
@@ -50,6 +51,8 @@ export const KEYS: Record<string, Dir | "snap"> = {
 /** Held direction keys, oldest first: the last one pressed wins. */
 let keys: Dir[] = [];
 let snapKey = false;
+/** A bomb press waiting for the next tick (consumeTap clears it). */
+let bombPress = false;
 let stick: Dir | null = null;
 /** When the stick last changed direction: holding repeats only after STICK_REPEAT_MS. */
 let stickAt = 0;
@@ -75,12 +78,14 @@ const KEY_HELP = [
     ["← ↑ → ↓ · W A S D", "Move and dig"],
     ["Space · Shift + direction", "Grab or dig without moving"],
     ["Esc", "Pause"],
+    ["E · X", "Arm a bomb (it's left burning where you step from)"],
     ["Tab (hold)", "See the whole cave"],
     ["M", "Sound on / off"],
 ];
 const TOUCH_HELP = [
     ["Joypad", "Move and dig (flick for one step)"],
     ["◆ + joypad", "Grab or dig without moving"],
+    ["✹", "Arm a bomb, then step away"],
     ["▦", "See the whole cave (tap again to return)"],
     ["❚❚", "Pause"],
 ];
@@ -107,6 +112,10 @@ export function setupInput() {
             overviewKey = true;
             return;
         }
+        if ((e.code === "KeyE" || e.code === "KeyX") && document.body.classList.contains("playing")) {
+            if (!e.repeat) bombPress = true;
+            return;
+        }
         const k = KEYS[e.code];
         if (!k || (e.target instanceof HTMLButtonElement && !document.body.classList.contains("playing"))) return;
         e.preventDefault();
@@ -124,6 +133,10 @@ export function setupInput() {
         e.preventDefault();
         grabs.add((e as PointerEvent).pointerId);
         syncButtons();
+    });
+    document.querySelector("#touch [data-k=bomb]")!.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        bombPress = true;
     });
     const map = document.querySelector<HTMLElement>("#t-map")!;
     map.addEventListener("pointerdown", (e) => {
@@ -177,6 +190,7 @@ export function clearInput() {
     grabs.clear();
     stick = null;
     tap = null;
+    bombPress = false;
     overviewKey = overviewPad = overviewTouch = false;
     document.querySelector("#t-map")?.classList.remove("on");
     syncButtons();
@@ -211,7 +225,8 @@ export function pollPads(): { dir: Dir | null; snap: boolean } {
         }
         if (edge(0)) onPadButton("select");
         if (edge(1)) onPadButton("back");
-        snap ||= !!b[0] || !!b[2];
+        snap ||= !!b[0];
+        if (edge(2)) bombPress = true;
         overviewPad = !!b[3];
         padPrev.set(pad.index, b);
     }
@@ -229,6 +244,7 @@ export function readInput(): Input {
         left: false,
         right: false,
         snap: snapKey || grabs.size > 0 || pad.snap,
+        bomb: bombPress,
     };
     if (dir) out[dir] = true;
     return out;
@@ -240,4 +256,5 @@ export const overview = () => overviewKey || overviewPad || overviewTouch;
 /** The game consumed a tick: a buffered tap has been used. */
 export function consumeTap() {
     tapAt = -Infinity;
+    bombPress = false;
 }

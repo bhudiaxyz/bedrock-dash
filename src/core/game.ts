@@ -47,6 +47,7 @@
 import { rng } from "./random";
 import { T, type Cave } from "../world/caves";
 import { caveFor } from "../world/levels";
+import { decode, encode } from "./replay";
 
 export type GameEvent =
     | "born"
@@ -64,6 +65,11 @@ export type GameEvent =
     | "complete"
     | "bonus"
     | "extra"
+    | "pickup"
+    | "fuse"
+    | "unlock"
+    | "flood"
+    | "rewind"
     | "over";
 export type Phase = "play" | "dead" | "complete" | "over";
 
@@ -74,12 +80,29 @@ export interface Input {
     right: boolean;
     /** Grab / dig the cell in the held direction without moving. */
     snap: boolean;
+    /** Arm a bomb (one tick's pulse): it is left burning in the cell the digger next steps out of. */
+    bomb?: boolean;
 }
+
+/**
+ * How a run is played: classic (cave after cave), single (one cave: the daily cave, an editor or
+ * shared cave; finishing it ends the run) or rush (gem rush: RUSH_SECONDS to collect all you can,
+ * no exit; the score is the gems).
+ */
+export type Mode = "classic" | "single" | "rush";
+export const RUSH_SECONDS = 60;
 
 /** Seconds per tick. */
 export const TICK = 0.125;
 export const INBOX_TICKS = 16;
 export const BOOM_TICKS = 5;
+/** Ticks a dropped bomb burns before it goes off. */
+export const BOMB_FUSE = 16;
+/** Odds per tick that a rock resting on slime seeps through it, and that an expanding wall grows. */
+export const SLIME_ODDS = 0.08,
+    GROW_ODDS = 0.12;
+/** Seconds of play Easy rewinds instead of losing a life (once per cave). */
+export const REWIND_SECONDS = 3;
 export const PUSH_ODDS = 4;
 /** Amoeba growth odds per cell per tick: slow, then fast. */
 export const AMOEBA_SLOW = 0.03,
@@ -168,6 +191,23 @@ export class Game {
      */
     pace = 1;
     readonly skill: Skill;
+    readonly mode: Mode;
+    /** Bombs carried; the cell a bomb is armed in (-1 none); a key carried. */
+    bombs = 0;
+    armed = -1;
+    hasKey = false;
+    /** Rows at and below this are under water (h: no flood yet). */
+    floodRow = 0;
+    /**
+     * Every tick's input since the cave (re)loaded, encoded (core/replay.ts). With the cave and
+     * `attemptDeaths` (which seeds the randomness) it replays the attempt exactly.
+     */
+    trace: number[] = [];
+    attemptDeaths = 0;
+    /** Easy's one rewind per cave: used, and pending (a death waiting to be undone). */
+    private rewound = false;
+    private rewindDue = false;
+    private start = { score: 0, lives: 0, nextExtra: 0 };
     /** Gems the exit asks for in this cave, after the difficulty setting. */
     need = 0;
     /** Set when the cave is completed; main.ts records it. */
@@ -179,9 +219,10 @@ export class Game {
     private nextExtra = EXTRA_LIFE;
     private rand: () => number = Math.random;
 
-    constructor(n = 0, opts: { demo?: boolean; skill?: Skill; cave?: Cave } = {}) {
+    constructor(n = 0, opts: { demo?: boolean; skill?: Skill; cave?: Cave; mode?: Mode } = {}) {
         this.demo = !!opts.demo;
         this.skill = opts.skill ?? "normal";
+        this.mode = opts.mode ?? "classic";
         this.lives = SKILLS[this.skill].lives;
         this.load(n, opts.cave);
     }
@@ -195,7 +236,16 @@ export class Game {
     }
 
     /** Load cave n; `cv` overrides the cave itself (a restart reuses the current one). */
-    load(n: number, cv = caveFor(n)) {
+    load(n: number, cv = caveFor(n), rewinding = false) {
+        if (!rewinding) this.rewound = false;
+        this.rewindDue = false;
+        this.start = { score: this.score, lives: this.lives, nextExtra: this.nextExtra };
+        this.attemptDeaths = this.deaths;
+        this.trace = [];
+        this.bombs = 0;
+        this.armed = -1;
+        this.hasKey = false;
+        this.floodRow = cv.h;
         this.n = n;
         this.cave = cv;
         this.w = cv.w;
@@ -230,6 +280,10 @@ export class Game {
         const sk = SKILLS[this.skill];
         this.need = Math.max(1, Math.ceil(cv.need * sk.need));
         this.time = Math.max(Math.round(cv.time * sk.time), Math.ceil((cv.solved ?? 0) * SOLVE_MARGIN));
+        if (this.mode === "rush") {
+            this.need = Infinity; // the exit never opens: it's all about the gems
+            this.time = RUSH_SECONDS;
+        }
         this.result = null;
         this.caveStart = this.score;
         this.clock = 0;
@@ -239,15 +293,17 @@ export class Game {
         this.acc = 0;
     }
 
-    update(dt: number, input: Input) {
+    /** Run the ticks real time `dt` allows. `input` may be a function, asked once per tick (replays). */
+    update(dt: number, input: Input | (() => Input)) {
         this.acc += Math.min(dt, 0.25) * this.pace;
         while (this.acc >= TICK) {
             this.acc -= TICK;
-            this.tick(input);
+            this.tick(typeof input === "function" ? input() : input);
         }
     }
 
     tick(inp: Input) {
+        if (!this.demo && this.phase === "play") this.trace.push(encode(inp));
         this.ticks++;
         this.clock += TICK;
         this.dx.fill(0);
@@ -258,7 +314,8 @@ export class Game {
         }
         if (this.phase === "over") return;
         if (this.phase === "dead" && (this.timer -= TICK) <= 0) {
-            if (this.cave.intermission) return this.load(this.n + 1);
+            if (this.rewindDue) return this.rewind();
+            if (this.cave.intermission && this.mode === "classic") return this.load(this.n + 1);
             if (this.lives > 0) return this.load(this.n, this.cave);
             this.phase = "over";
             return this.onEvent("over", this.pc, this.pr);
@@ -269,15 +326,34 @@ export class Game {
                 this.time -= d;
                 this.add(Math.ceil(d) * TIME_POINTS);
                 this.onEvent("bonus", this.pc, this.pr);
-            } else if ((this.timer -= TICK) <= 0) this.load(this.n + 1);
+            } else if ((this.timer -= TICK) <= 0) {
+                if (this.mode === "classic") return this.load(this.n + 1);
+                this.phase = "over";
+                this.onEvent("over", this.pc, this.pr);
+            }
             return;
         }
         if (this.phase === "play" && !this.demo && this.alive) {
             this.time = Math.max(0, this.time - TICK);
+            if (this.time <= 0 && this.mode === "rush") {
+                // Gem rush ends on the bell, not in an explosion.
+                this.alive = false;
+                this.result = { points: this.got, stars: 0 };
+                this.phase = "over";
+                return this.onEvent("over", this.pc, this.pr);
+            }
             if (this.time <= 0) {
                 this.onEvent("timeout", this.pc, this.pr);
                 this.explode(this.pr * this.w + this.pc, T.BOOM);
             }
+        }
+        // The flood: once it starts it rises a row every floodEvery seconds; under water, the digger drowns.
+        const cv = this.cave;
+        if (cv.floodAt !== undefined && cv.floodEvery && this.clock >= cv.floodAt && !this.demo) {
+            const row = Math.max(1, this.h - 1 - Math.floor((this.clock - cv.floodAt) / cv.floodEvery));
+            if (this.floodRow === this.h) this.onEvent("flood", this.pc, row);
+            this.floodRow = row;
+            if (this.alive && this.phase === "play" && this.pr >= row) this.explode(this.pr * this.w + this.pc, T.BOOM);
         }
         if (this.magic === "active" && (this.magicLeft -= TICK) <= 0) this.magic = "spent";
 
@@ -296,6 +372,16 @@ export class Game {
                     case T.HUNTER:
                     case T.GEMBUG:
                         this.creature(i);
+                        break;
+                    case T.LIT:
+                        if (++this.aux[i] >= BOMB_FUSE) this.explode(i, T.BOOM);
+                        break;
+                    case T.GROW:
+                        for (const s of [-1, 1])
+                            if (cells[i + s] === T.SPACE && this.rand() < GROW_ODDS) {
+                                cells[i + s] = T.GROW;
+                                this.scanned[i + s] = this.mark;
+                            }
                         break;
                     case T.AMOEBA: {
                         amoebas++;
@@ -392,6 +478,21 @@ export class Game {
             this.onEvent(cells[i] === T.GEM ? "clink" : "thud", i % w, Math.floor(i / w), d);
             return;
         }
+        // Slime lets a resting rock seep through to the space beneath it, now and then.
+        if (b === T.SLIME) {
+            if (cells[below + w] === T.SPACE && this.rand() < SLIME_ODDS) {
+                this.move(i, below + w);
+                aux[below + w] = (aux[below + w] & 0x1f) | FALL;
+                this.dy[below + w] = 2;
+            }
+            return;
+        }
+        // A conveyor carries a resting rock along it.
+        if (b === T.BELT_L || b === T.BELT_R) {
+            const s = b === T.BELT_L ? -1 : 1;
+            if (cells[i + s] === T.SPACE) this.move(i, i + s);
+            return;
+        }
         if (round(b))
             for (const s of [-1, 1])
                 if (cells[i + s] === T.SPACE && cells[below + s] === T.SPACE) {
@@ -435,7 +536,16 @@ export class Game {
             this.move(i, j);
             this.pc = c;
             this.pr = r;
+            // An armed bomb is left burning in the cell just stepped out of.
+            if (this.armed === i) {
+                cells[i] = T.LIT;
+                this.aux[i] = 0;
+                this.armed = -1;
+                this.bombs--;
+                this.onEvent("fuse", i % w, Math.floor(i / w));
+            }
         };
+        if (inp.bomb && this.bombs > 0 && this.armed < 0) this.armed = i;
         if (t === T.SPACE || t === T.DIRT) {
             if (t === T.DIRT) this.onEvent("dig", c, r);
             if (inp.snap) {
@@ -450,6 +560,18 @@ export class Game {
             this.collect(c, r);
             if (inp.snap) this.act = "snap";
             else (step(), (this.act = "walk"));
+        } else if (t === T.BOMB || t === T.KEY) {
+            if (t === T.BOMB) this.bombs++;
+            else this.hasKey = true;
+            cells[j] = T.SPACE;
+            this.onEvent("pickup", c, r);
+            if (inp.snap) this.act = "snap";
+            else (step(), (this.act = "walk"));
+        } else if (t === T.DOOR && this.hasKey && !inp.snap) {
+            cells[j] = T.SPACE;
+            this.onEvent("unlock", c, r);
+            step();
+            this.act = "walk";
         } else if (t === T.EXIT && this.exitOpen && !inp.snap) {
             step();
             cells[j] = T.EXIT;
@@ -512,9 +634,33 @@ export class Game {
         this.phase = "dead";
         this.alive = false;
         this.timer = DEAD_PAUSE;
+        // Easy forgives one death per cave: the run rewinds a few seconds instead.
+        if (this.skill === "easy" && !this.rewound && this.trace.length > REWIND_SECONDS / TICK) {
+            this.rewindDue = true;
+            return this.onEvent("die", this.pc, this.pr);
+        }
         this.deaths++;
         if (!this.cave.intermission) this.lives--;
         this.onEvent("die", this.pc, this.pr);
+    }
+
+    /**
+     * Rebuild this attempt as it was REWIND_SECONDS before the death: reload the cave with the
+     * attempt's seed and score, and re-run its recorded inputs silently (the rules are deterministic).
+     */
+    private rewind() {
+        const keep = this.trace.slice(0, this.trace.length - REWIND_SECONDS / TICK);
+        const quiet = this.onEvent;
+        this.onEvent = () => {};
+        this.deaths = this.attemptDeaths;
+        this.score = this.start.score;
+        this.lives = this.start.lives;
+        this.nextExtra = this.start.nextExtra;
+        this.load(this.n, this.cave, true);
+        this.rewound = true;
+        for (const v of keep) this.tick(decode(v));
+        this.onEvent = quiet;
+        this.onEvent("rewind", this.pc, this.pr);
     }
 
     /** Give up the current attempt (pause menu Restart): the digger explodes where it stands. */

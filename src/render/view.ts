@@ -38,6 +38,11 @@
  *     the run. The back wall slides against it (parallax).
  *   - Earth: dirt darkens away from tunnels (depthField), tunnel faces get broken-soil rims, the
  *     lantern flickers, creatures leave trails and amoeba bubbles.
+ *   - Later tiles: doors, slime, conveyors (scrolling), growing walls, bombs (swelling as they
+ *     burn), spinning keys, cracked brick after blasts, and the flood's water line.
+ *   - Readability: a red "!" over the digger while a rock falls onto it (doomed); creatures
+ *     flinch near the digger or a falling rock; glow-worms and the exit's light shafts.
+ *   - screenOf(c, r): a cell's screen position (main.ts flies collected gems to the HUD from it).
  *
  * See also: core/game.ts, core/palette.ts, render/paint.ts, render/models.ts; CONTRIBUTING.md "7. Rendering".
  */
@@ -48,14 +53,22 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { BOOM_TICKS, INBOX_TICKS, TICK, type Game } from "../core/game";
+import { BOMB_FUSE, BOOM_TICKS, FALL, INBOX_TICKS, TICK, type Game } from "../core/game";
 import { COLORS, hdr, themeFor } from "../core/palette";
 import { rng } from "../core/random";
 import { T, type Cave } from "../world/caves";
 import { Effects } from "../fx/effects";
 import type { TierSettings } from "./tier";
 import { backdropTextures, caveTiles, DIRT_VARIANTS, dirtTextures, seedOf } from "./paint";
-import { BOULDER_VARIANTS, boulderGeometries, GEM_GLOW, gemGeometries, glowTexture } from "./models";
+import {
+    bombGeometry,
+    BOULDER_VARIANTS,
+    boulderGeometries,
+    GEM_GLOW,
+    gemGeometries,
+    glowTexture,
+    keyGeometry,
+} from "./models";
 import {
     creatureModel,
     diggerModel,
@@ -94,9 +107,13 @@ const SHAKE_PER_DROP = 0.025,
     SHAKE_BLAST = 0.3;
 /** Dirt this many cells from a tunnel is drawn darkest (DEEP_DIM); the tunnel's own walls full bright. */
 const DEEP = 4,
-    DEEP_DIM = 0.28;
+    DEEP_DIM = 0.2;
 /** Back-wall parallax: how far (in texture widths) the wall slides against the camera. */
 const PARALLAX = 0.1;
+/** Glow-worms on the back wall (seen only where tunnels open onto it). */
+const GLOW_WORMS = 40;
+/** Creatures within this many cells of the digger, or with a rock falling on them, flinch. */
+const ALARM_CELLS = 2;
 /** Seconds between creature trail motes. */
 const TRAIL_EVERY = 0.09;
 /** Ticks of idling before the digger starts tapping its foot. */
@@ -162,6 +179,26 @@ export class View {
     private theme = themeFor(0);
     private backMaps: THREE.Texture[] = [];
     private rims!: THREE.InstancedMesh;
+    // Later mechanics: still layers (door, slime, conveyors, growing wall, cracked brick) and movers.
+    private doorM!: THREE.InstancedMesh;
+    private slimeM!: THREE.InstancedMesh;
+    private slimeMat!: THREE.MeshStandardMaterial;
+    private beltL!: THREE.InstancedMesh;
+    private beltR!: THREE.InstancedMesh;
+    private beltMaps: THREE.Texture[] = [];
+    private growM!: THREE.InstancedMesh;
+    private cracked!: THREE.InstancedMesh;
+    private crackedCells = new Set<number>();
+    private bombM!: THREE.InstancedMesh;
+    private fuseM!: THREE.InstancedMesh;
+    private keyM!: THREE.InstancedMesh;
+    private water!: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    private worms!: THREE.InstancedMesh;
+    private wormMat!: THREE.MeshBasicMaterial;
+    private shafts!: THREE.Group;
+    private warn!: THREE.Mesh;
+    /** A rock is falling, or about to fall, onto the digger (main.ts beeps; a "!" shows). */
+    doomed = false;
     /** Distance (cells) from each dirt cell to the nearest open cell, for the tunnel shading. */
     private deep = new Uint8Array(0);
     private used: Record<CreatureKind, number> = { hunter: 0, gembug: 0 };
@@ -313,7 +350,7 @@ export class View {
 
     /** Dug dirt crumbling into voxel chunks. */
     crumble(c: number, r: number) {
-        this.effects.debris(this.wx(c), this.wy(r), this.col.setHex(this.theme.dirt), 7, 2.2, 0.13);
+        this.effects.debris(this.wx(c), this.wy(r), this.col.setHex(this.theme.dirt), 4, 1.8, 0.09);
     }
 
     /** A rock landing: dust and grit, and a camera shake that grows with the drop. */
@@ -335,8 +372,19 @@ export class View {
         );
     }
 
+    /** Where cell (c, r) is on screen, in CSS pixels (the gem's flight to the HUD starts there). */
+    screenOf(c: number, r: number) {
+        const v = this.v3.set(this.wx(c), this.wy(r), 0).project(this.camera);
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
+    }
+
     /** An explosion's wreckage: chunks of what was there (dirt, rock, and the creature's fire or gems). */
     blast(c: number, r: number, gem: boolean) {
+        // Brick within two cells of a blast is left cracked.
+        const w = this.built?.w ?? 0;
+        for (let rr = r - 2; rr <= r + 2; rr++)
+            for (let cc = c - 2; cc <= c + 2; cc++) this.crackedCells.add(rr * w + cc);
         this.shake = Math.max(this.shake, SHAKE_BLAST);
         const x = this.wx(c),
             y = this.wy(r);
@@ -365,6 +413,7 @@ export class View {
         const used = this.used;
         used.hunter = used.gembug = 0;
         let digger = false;
+        let doomed = false;
         // The boulder the digger is heaving at (it quivers until it gives).
         if (still) this.depthField(g);
         const emit = (this.trailT += dt) > TRAIL_EVERY;
@@ -379,6 +428,26 @@ export class View {
                 y = this.wy(r - dy[i] * (1 - a));
             const h = hash(c, r);
             switch (tile) {
+                case T.DOOR:
+                case T.SLIME:
+                case T.BELT_L:
+                case T.BELT_R:
+                case T.GROW:
+                    if (!still) break;
+                    this.m4.makeTranslation(x, y, 0);
+                    put(
+                        tile === T.DOOR
+                            ? this.doorM
+                            : tile === T.SLIME
+                              ? this.slimeM
+                              : tile === T.GROW
+                                ? this.growM
+                                : tile === T.BELT_L
+                                  ? this.beltL
+                                  : this.beltR,
+                        this.m4
+                    );
+                    break;
                 case T.STEEL:
                 case T.BRICK:
                 case T.MAGIC:
@@ -391,7 +460,9 @@ export class View {
                         tile === T.STEEL
                             ? this.steel
                             : tile === T.BRICK
-                              ? this.brick
+                              ? this.crackedCells.has(i)
+                                  ? this.cracked
+                                  : this.brick
                               : tile === T.MAGIC
                                 ? this.magic
                                 : this.dirt[Math.floor(h * DIRT_VARIANTS)],
@@ -400,6 +471,39 @@ export class View {
                     );
                     if (tile === T.DIRT && this.deep[i] === 1) this.rim(g, i, c, r, h);
                     break;
+                case T.BOMB:
+                case T.LIT: {
+                    // A burning bomb swells faster as its fuse runs down; its fuse spark flickers.
+                    const lit = tile === T.LIT;
+                    const k = lit ? aux[i] / BOMB_FUSE : 0;
+                    const sw = lit ? 1 + Math.max(0, Math.sin(t * (10 + 30 * k))) * 0.12 * (1 + k) : 1;
+                    this.e.set(0, h * 6 + (lit ? 0 : Math.sin(t + h * 9) * 0.3), 0);
+                    this.m4.compose(
+                        this.v3.set(x, y - 0.05, 0),
+                        this.q.setFromEuler(this.e),
+                        this.s3.setScalar(sw * 1.25)
+                    );
+                    put(this.bombM, this.m4);
+                    if (lit) {
+                        this.m4.compose(
+                            this.v3.set(x, y + 0.42 * sw, 0.05),
+                            this.q.identity(),
+                            this.s3.setScalar(0.12 + Math.random() * 0.06)
+                        );
+                        put(this.fuseM, this.m4, this.col.setRGB(3, 1.6 + Math.random(), 0.4));
+                    }
+                    break;
+                }
+                case T.KEY: {
+                    this.e.set(0, t * 2 + h * 6, Math.sin(t * 1.4) * 0.15);
+                    this.m4.compose(
+                        this.v3.set(x, y + Math.sin(t * 2.5 + h * 6) * 0.06, 0.1),
+                        this.q.setFromEuler(this.e),
+                        this.s3.setScalar(1.4)
+                    );
+                    put(this.keyM, this.m4);
+                    break;
+                }
                 case T.BOULDER: {
                     const v = (aux[i] >> 2) % BOULDER_VARIANTS;
                     const q = i === strained && !REDUCED_MOTION ? Math.sin(t * 38) * 0.025 : 0;
@@ -409,7 +513,7 @@ export class View {
                     break;
                 }
                 case T.GEM: {
-                    const v = aux[i] >> 2;
+                    const v = (aux[i] >> 2) & 7;
                     const ph = v * 0.9 + h * 6;
                     this.e.set(
                         REDUCED_MOTION ? 0 : Math.sin(t * 1.1 + ph) * 0.3,
@@ -464,7 +568,14 @@ export class View {
                 case T.GEMBUG: {
                     const kind: CreatureKind = tile === T.HUNTER ? "hunter" : "gembug";
                     const p = this.creature(kind, used[kind]++);
-                    p.group.position.set(x, y - 0.42, 0.05);
+                    // Alarm: the digger close by, or a rock coming down on it: it flinches and flaps faster.
+                    const above = cells[i - w];
+                    const alarm =
+                        (g.alive && Math.max(Math.abs(c - g.pc), Math.abs(r - g.pr)) <= ALARM_CELLS) ||
+                        ((above === T.BOULDER || above === T.GEM) && (aux[i - w] & FALL) !== 0);
+                    const jx = alarm && !REDUCED_MOTION ? (Math.random() - 0.5) * 0.05 : 0;
+                    if (alarm) p.dist += dt * 3;
+                    p.group.position.set(x + jx, y - 0.42, 0.05);
                     const d = aux[i] & 3;
                     if (d === 1 || d === 3) p.face = d === 1 ? 1 : -1;
                     const turn = 1 - Math.exp(-dt * 12);
@@ -517,6 +628,10 @@ export class View {
                                   : "idle";
                     this.digger.pose({ dt, t, phase: this.diggerDist * STRIDE, mode, cheer: t - g.gotAt });
                     this.lamp.position.set(x + g.face * 0.3, y + 0.3, 1.2);
+                    const rockAt = (j: number) =>
+                        (cells[j] === T.BOULDER || cells[j] === T.GEM) && (aux[j] & FALL) !== 0;
+                    doomed = rockAt(i - w) || (cells[i - w] === T.SPACE && rockAt(i - 2 * w));
+                    this.warn.position.set(x, y + 0.85, 0.3);
                     break;
                 }
             }
@@ -536,6 +651,29 @@ export class View {
         };
         this.movers.forEach(flush);
         if (still) this.stills.forEach(flush);
+
+        this.doomed = doomed && g.phase === "play";
+        this.warn.visible = this.doomed && Math.floor(t * 10) % 2 === 0;
+        for (const [m, dir] of [
+            [this.beltMaps[0], 1],
+            [this.beltMaps[1], -1],
+        ] as const)
+            m.offset.x += dir * dt * 1.6;
+        this.slimeMat.emissiveIntensity = 0.25 + 0.1 * Math.sin(t * 2);
+        // The flood: a translucent block from the floor up to the water line, with a gentle swell.
+        this.water.visible = g.floodRow < g.h;
+        if (this.water.visible) {
+            const top = g.h - g.floodRow + Math.sin(t * 2) * 0.04;
+            this.water.scale.set(g.w, Math.max(0.01, top), 1.1);
+            this.water.position.set(g.w / 2, top / 2, 0.15);
+        }
+        this.wormMat.color.setScalar(1.2 + 0.6 * Math.sin(t * 1.3));
+        // Light shafts rise from the open exit, turning slowly.
+        this.shafts.visible = g.exitOpen;
+        if (g.exitOpen) {
+            this.shafts.rotation.y = t * 0.4;
+            this.shafts.scale.set(1, 1 + 0.08 * Math.sin(t * 3), 1);
+        }
 
         // Inbox flashes until it hatches; the exit flashes once open.
         const s = g.cave.start;
@@ -782,8 +920,115 @@ export class View {
             size,
             false
         );
-        this.movers = [...this.boulders, ...this.gems, this.gemGlow, this.amoeba, this.booms];
-        this.stills = [this.steel, this.brick, this.magic, ...this.dirt, this.rims];
+        // Later mechanics.
+        this.crackedCells.clear();
+        this.cracked = layer(cube.clone(), std({ map: tiles.brickCracked, bumpMap: tiles.brickCracked, bumpScale: 2 }));
+        this.doorM = layer(cube.clone(), std({ map: tiles.door, bumpMap: tiles.door, metalness: 0.2 }));
+        this.slimeMat = std({
+            map: tiles.slime,
+            emissive: 0x4a8a3a,
+            emissiveIntensity: 0.25,
+            roughness: 0.2,
+            transparent: true,
+            opacity: 0.85,
+        });
+        this.slimeM = layer(cube.clone(), this.slimeMat);
+        this.beltMaps = [tiles.belt.clone(), tiles.belt.clone()];
+        for (const m of this.beltMaps) m.needsUpdate = true;
+        this.caveTex.push(...this.beltMaps);
+        this.beltR = layer(cube.clone(), std({ map: this.beltMaps[0], roughness: 0.5, metalness: 0.3 }));
+        this.beltL = layer(cube.clone(), std({ map: this.beltMaps[1], roughness: 0.5, metalness: 0.3 }));
+        this.growM = layer(cube.clone(), std({ map: tiles.grow, bumpMap: tiles.grow, bumpScale: 2 }));
+        this.bombM = layer(bombGeometry(), std({ vertexColors: true, roughness: 0.4, metalness: 0.2 }));
+        this.fuseM = layer(
+            new THREE.BoxGeometry(1, 1, 1),
+            new THREE.MeshBasicMaterial({ toneMapped: false }),
+            size,
+            false
+        );
+        this.keyM = layer(
+            keyGeometry(),
+            std({ vertexColors: true, roughness: 0.3, metalness: 0.7, emissive: 0xf0c040, emissiveIntensity: 0.35 })
+        );
+        this.water = new THREE.Mesh(
+            new THREE.BoxGeometry(1, 1, 1),
+            new THREE.MeshStandardMaterial({
+                color: 0x2a6aa8,
+                emissive: 0x1a4a88,
+                emissiveIntensity: 0.4,
+                transparent: true,
+                opacity: 0.55,
+                roughness: 0.1,
+                depthWrite: false,
+            })
+        );
+        this.water.renderOrder = 2;
+        this.level.add(this.water);
+        // Glow-worms: short glowing voxel threads on the back wall, scattered at random.
+        this.wormMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+        this.worms = layer(new THREE.BoxGeometry(0.06, 0.18, 0.02), this.wormMat, GLOW_WORMS, false);
+        const wr = rng(seed ^ 0x2545f491);
+        for (let k = 0; k < GLOW_WORMS; k++) {
+            this.m4.makeTranslation(1 + wr() * (cv.w - 2), 1 + wr() * (cv.h - 2), -DEPTH / 2 + 0.02);
+            this.worms.setMatrixAt(k, this.m4);
+            this.worms.setColorAt(k, this.col.setHex(th.mote).multiplyScalar(0.7 + wr() * 0.6));
+        }
+        this.worms.count = GLOW_WORMS;
+        // Light shafts: three crossed additive planes, bright at the exit and fading upward.
+        this.shafts = new THREE.Group();
+        const beam = new THREE.MeshBasicMaterial({
+            map: shaftTexture(),
+            color: hdr(COLORS.exit, 0.9),
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+            toneMapped: false,
+        });
+        for (let k = 0; k < 3; k++) {
+            const m = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 4).translate(0, 2, 0), beam);
+            m.rotation.y = (k * Math.PI) / 3;
+            this.shafts.add(m);
+        }
+        this.shafts.position.set(this.wx(cv.exit.c), this.wy(cv.exit.r) - 0.4, 0);
+        this.level.add(this.shafts);
+        // The falling-rock warning: a red voxel "!" over the digger's head.
+        this.warn = new THREE.Mesh(
+            voxelGeometry(
+                [
+                    [0, 2, 0, 1, 3, 1, 0xffffff],
+                    [0, 0, 0, 1, 1, 1, 0xffffff],
+                ],
+                [0.5, 2.5, 0.5]
+            ),
+            new THREE.MeshBasicMaterial({ color: hdr(0xff3a2a, 2.5), toneMapped: false })
+        );
+        this.warn.visible = false;
+        this.level.add(this.warn);
+
+        this.movers = [
+            ...this.boulders,
+            ...this.gems,
+            this.gemGlow,
+            this.amoeba,
+            this.booms,
+            this.bombM,
+            this.fuseM,
+            this.keyM,
+        ];
+        this.stills = [
+            this.steel,
+            this.brick,
+            this.cracked,
+            this.magic,
+            ...this.dirt,
+            this.rims,
+            this.doorM,
+            this.slimeM,
+            this.beltL,
+            this.beltR,
+            this.growM,
+        ];
         const block = (map: THREE.Texture, emissive: number, at: { c: number; r: number }) => {
             const m = new THREE.Mesh(cube.clone(), std({ map, emissive, emissiveIntensity: 0, metalness: 0.4 }));
             m.position.set(this.wx(at.c), this.wy(at.r), 0);
@@ -809,29 +1054,36 @@ export class View {
 }
 
 /**
- * A broken-soil rim: a jagged row of voxels along a cell's top face, a voxel or two proud of it
- * and through the dirt's depth, darker at the bottom. view.rim() turns it to face any side.
+ * A broken-soil rim: a sparse row of half-height voxels along the front of a cell's top face.
+ * view.rim() turns it to face any side.
  */
 function rimGeometry() {
     const r = rng(5150);
     const boxes: Box[] = [];
+    // A thin, broken lip: one voxel at most, on about half the columns, across the front half of
+    // the face only, so the tunnel stays open and the digger in it stays easy to see.
     for (let x = 0; x < 8; x++) {
-        const up = r() < 0.35 ? 2 : r() < 0.75 ? 1 : 0;
-        for (let z = -3; z < 4; z++) {
-            const lift = up + (r() < 0.2 ? 1 : 0) - (r() < 0.2 ? 1 : 0);
-            for (let y = 0; y < Math.max(0, lift); y++)
-                boxes.push([
-                    x,
-                    y,
-                    z,
-                    1,
-                    1,
-                    1,
-                    new THREE.Color(0xffffff).multiplyScalar(0.7 + r() * 0.3 - y * 0.1).getHex(),
-                ]);
-        }
+        if (r() < 0.45) continue;
+        for (let z = 0; z < 4; z++)
+            if (r() < 0.7)
+                boxes.push([x, 0, z, 1, 1, 1, new THREE.Color(0xffffff).multiplyScalar(0.7 + r() * 0.3).getHex()]);
     }
-    return voxelGeometry(boxes, [4, -4, 0]);
+    // Half-height voxels: the lip stands an eighth of a voxel row proud, not a whole one.
+    return voxelGeometry(boxes, [4, -4, 0]).scale(1, 0.5, 1).translate(0, 0.25, 0);
+}
+
+/** A vertical fade for the exit's light shafts: bright at the foot, gone at the top. */
+function shaftTexture() {
+    const c = document.createElement("canvas");
+    c.width = 4;
+    c.height = 64;
+    const g = c.getContext("2d")!;
+    const grad = g.createLinearGradient(0, 64, 0, 0);
+    grad.addColorStop(0, "rgba(255,255,255,0.55)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 4, 64);
+    return new THREE.CanvasTexture(c);
 }
 
 function hash(x: number, y: number) {

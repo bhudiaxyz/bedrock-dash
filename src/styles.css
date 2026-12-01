@@ -236,6 +236,14 @@ kbd {
         right: calc(16px + env(safe-area-inset-right));
         bottom: calc(16px + var(--safe-b) + var(--btn) * 0.3);
     }
+    /* The bomb button sits up and in from grab, smaller: used now and then, never by accident. */
+    #touch [data-k="bomb"] {
+        right: calc(16px + env(safe-area-inset-right) + var(--btn) * 0.95);
+        bottom: calc(16px + var(--safe-b) + var(--btn) * 1.05);
+        width: calc(var(--btn) * 0.62);
+        font-size: calc(var(--btn) * 0.28);
+        color: var(--accent2);
+    }
     #t-map {
         right: calc(60px + env(safe-area-inset-right));
         top: calc(var(--hud) + 8px);
@@ -436,6 +444,14 @@ body.playing #boot {
 }
 #boot.ready .ls-menu {
     display: flex;
+}
+/* Wide enough screens: the (long) main menu in two columns, so it fits without scrolling. */
+@media (min-width: 640px) {
+    #boot.ready .ls-menu {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(260px, 1fr));
+        justify-items: stretch;
+    }
 }
 .menu-btn,
 .panel nav button,
@@ -710,6 +726,54 @@ dl.bindings dd {
 .cave-grid button {
     flex-wrap: wrap;
 }
+.cg-cell {
+    position: relative;
+    display: grid;
+}
+/* Watch the best run: a small tile button in the cell's corner. */
+.cg-watch {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    width: 30px;
+    height: 30px;
+    border: 2px solid;
+    border-color: var(--bev-hi) var(--bev-lo) var(--bev-lo) var(--bev-hi);
+    background: var(--tile);
+    color: var(--gem);
+    font-size: 11px;
+}
+.cg-watch:hover,
+.cg-watch:focus-visible {
+    color: var(--accent);
+}
+.h-items {
+    color: var(--accent2);
+    gap: 0.6em;
+}
+.h-items:empty {
+    display: none;
+}
+/* A collected gem's flight to the HUD counter (main.ts flyGem). */
+.gem-fly {
+    position: fixed;
+    z-index: 5;
+    width: 14px;
+    height: 14px;
+    margin: -7px 0 0 -7px;
+    background: var(--gem);
+    box-shadow: 0 0 12px var(--gem);
+    transform: rotate(45deg);
+    pointer-events: none;
+    transition:
+        transform 0.55s cubic-bezier(0.5, -0.4, 0.7, 1),
+        opacity 0.55s ease-in;
+}
+@media (prefers-reduced-motion: reduce) {
+    .gem-fly {
+        display: none;
+    }
+}
 .cg-stars {
     flex-basis: 100%;
     font-style: normal;
@@ -777,5 +841,107 @@ dl.bindings dd {
     }
     #intro {
         transition: none;
+    }
+}
+
+/* ---- Cave editor (ui/editor.ts) ------------------------------------------------------------- */
+#editor {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: grid;
+    grid-template-rows: auto auto 1fr auto;
+    gap: 10px;
+    padding: max(12px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom));
+    background: var(--bg);
+    touch-action: none;
+}
+.ed-top {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 18px;
+    align-items: center;
+}
+.ed-top h2 {
+    margin: 0;
+    font: 700 20px var(--pixel);
+    color: var(--accent);
+}
+.ed-top label {
+    font-size: 14px;
+    color: var(--dim);
+}
+.ed-top input {
+    width: 64px;
+    margin-left: 6px;
+    font: inherit;
+    color: var(--ink);
+    background: var(--tile);
+    border: 2px solid;
+    border-color: var(--bev-lo) var(--bev-hi) var(--bev-hi) var(--bev-lo);
+    padding: 4px 6px;
+}
+.ed-status {
+    flex: 1 1 100%;
+    color: var(--ink);
+    font-size: 14px;
+    min-height: 1.5em;
+}
+.ed-palette {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.ed-palette button,
+.ed-actions button {
+    border: 2px solid;
+    border-color: var(--bev-hi) var(--bev-lo) var(--bev-lo) var(--bev-hi);
+    background: var(--tile);
+    padding: 5px 8px;
+    font: 12px var(--pixel);
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+.ed-palette i {
+    width: 14px;
+    height: 14px;
+    border: 1px solid #0008;
+}
+.ed-palette button[aria-pressed="true"] {
+    color: var(--accent);
+    border-color: var(--bev-lo) var(--bev-hi) var(--bev-hi) var(--bev-lo);
+    background: color-mix(in srgb, var(--dirt) 45%, var(--tile));
+}
+.ed-grid {
+    width: 100%;
+    height: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    image-rendering: pixelated;
+    min-height: 0;
+    cursor: crosshair;
+}
+.ed-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: center;
+}
+.ed-actions button {
+    min-height: 44px;
+    padding: 8px 16px;
+    font-size: 14px;
+}
+@media (pointer: coarse) {
+    .ed-palette span {
+        display: none;
+    }
+    .ed-palette button {
+        padding: 8px;
+    }
+    .ed-palette i {
+        width: 22px;
+        height: 22px;
     }
 }

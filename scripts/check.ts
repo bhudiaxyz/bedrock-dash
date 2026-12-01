@@ -16,7 +16,8 @@
  *      the quota opens the exit and the exit completes the cave with a time bonus; amoeba
  *      boxed in turns to gems; magic walls turn boulders to gems; the clock runs out; lives run
  *      out into game over; intermission deaths are free; extra life every 500; pace scales game time; landings report the drop; difficulty settings and
- *      stars.
+ *      stars; bombs, keys and doors, slime, conveyors, growing walls and the flood; trace packing
+ *      and an exact replay of a solver run; Easy's rewind; gem rush and single-cave mode.
  *   4. Voxel characters: the face builder emits only air-facing faces; the creature roster has
  *      unique ids, every species builds, none appears early, and each is met soon after its debut.
  *   5. GPU tiers on real devices' renderer strings, and the governor.
@@ -24,13 +25,24 @@
  * Usage
  *   npm run check (exits non-zero on the first failure).
  *
- * See also: core/game.ts, world/caves.ts; CONTRIBUTING.md "10. Checks and tooling".
+ * See also: core/game.ts, world/caves.ts; CONTRIBUTING.md "11. Checks and tooling".
  */
 import assert from "node:assert/strict";
 import { caveName, generate, MINI, parseCave, reachable, SIZE, START_SAFE, T } from "../src/world/caves";
 import { AUTHORED, caveFor } from "../src/world/levels";
 import { solve } from "../src/world/solver";
-import { Game, SKILLS, SOLVE_MARGIN, TICK, type GameEvent, type Input } from "../src/core/game";
+import {
+    BOMB_FUSE,
+    BOOM_TICKS,
+    Game,
+    RUSH_SECONDS,
+    SKILLS,
+    SOLVE_MARGIN,
+    TICK,
+    type GameEvent,
+    type Input,
+} from "../src/core/game";
+import { decode, pack, unpack } from "../src/core/replay";
 import { difficulty, isIntermission, MAX_DIFFICULTY_AT, MECHANICS, type Difficulty } from "../src/core/difficulty";
 import { CREATURES, creatureFor, voxelFaces } from "../src/render/characters";
 import { classifyGpu, Governor, type Tier } from "../src/render/tier";
@@ -73,6 +85,20 @@ const go = (k: keyof Input, snap = false): Input => ({ ...none, [k]: true, snap 
     for (let n = 0; n < MECHANICS.gembugs; n++) assert.ok(!has(n, T.GEMBUG), "no gem bugs before their cave");
     for (let n = 0; n < MECHANICS.amoeba; n++) assert.ok(!has(n, T.AMOEBA), "no amoeba before its cave");
     for (let n = 0; n < MECHANICS.magic; n++) assert.ok(!has(n, T.MAGIC), "no magic wall before its cave");
+    const LATER = [
+        ["bombs", T.BOMB],
+        ["keys", T.KEY],
+        ["belts", T.BELT_L, T.BELT_R],
+        ["slime", T.SLIME],
+        ["grow", T.GROW],
+    ] as const;
+    for (const [k, ...ts] of LATER) {
+        const any = (n: number) => ts.some((t) => has(n, t));
+        for (let n = 0; n < MECHANICS[k]; n++) assert.ok(!any(n), `no ${k} before cave ${MECHANICS[k] + 1}`);
+        assert.ok(any(MECHANICS[k]), `${k} arrive in their debut cave`);
+    }
+    for (let n = 0; n < MECHANICS.flood; n++) assert.equal(caveFor(n).floodAt, undefined, "no flood before its cave");
+    assert.ok(caveFor(MECHANICS.flood).floodAt !== undefined, "the flood arrives in its debut cave");
     for (const [k, t] of [
         ["hunters", T.HUNTER],
         ["gembugs", T.GEMBUG],
@@ -282,6 +308,87 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     assert.equal(g.phase, "complete");
     assert.deepEqual(g.result?.stars, 3, "fast and with five spare gems: three stars");
     assert.ok((g.result?.points ?? 0) > 0);
+}
+{
+    // Bombs: pick one up, arm it, step away: it burns BOMB_FUSE ticks where you stood, then blows.
+    const { g, events, run, at } = lab(["WWWWWWWWW", "WPB    .W", "WWWWWWWWW"], { need: 5 });
+    run(go("right"), 1);
+    assert.equal(g.bombs, 1, "picks up a bomb");
+    run({ ...go("right"), bomb: true }, 1);
+    assert.ok(at(2, 1) === T.LIT && g.bombs === 0 && events.includes("fuse"), "armed bomb is left burning");
+    run(go("right"), 2);
+    run(none, BOMB_FUSE + BOOM_TICKS); // the fuse, then the blast clearing
+    assert.equal(at(2, 1), T.SPACE, "and goes off");
+    assert.equal(g.phase, "play", "out of reach of the blast");
+}
+{
+    // Keys open locked doors.
+    const { g, events, run, at } = lab(["WWWWWWW", "WPD.kdW", "WWWWWWW"], { need: 5 });
+    run(go("right"), 2);
+    assert.equal(g.pc, 1, "a locked door blocks");
+    const { g: g2, run: run2, at: at2 } = lab(["WWWWWWWW", "WPk.D.dW", "WWWWWWWW"], { need: 5 });
+    run2(go("right"), 6);
+    assert.ok(g2.hasKey && at2(4, 1) !== T.DOOR && g2.got === 1, "with the key, the door opens");
+    void events;
+    void at;
+}
+{
+    // Slime lets a resting rock seep through; a conveyor carries one; expanding walls fill space.
+    const sl = lab(["WWWWW", "W o W", "W s W", "W   W", "WP..W", "WWWWW"]);
+    sl.run(none, 200);
+    assert.equal(sl.at(2, 3), T.BOULDER, "the boulder seeped through the slime");
+    const be = lab(["WWWWWWW", "W o   W", "W>>>>.W", "WP....W", "WWWWWWW"]);
+    be.run(none, 6);
+    assert.equal(be.at(5, 1), T.BOULDER, "the conveyor carried the boulder to its end");
+    const gr = lab(["WWWWWWW", "W  g  W", "WP....W", "WWWWWWW"]);
+    gr.run(none, 200);
+    for (let c = 1; c <= 5; c++) assert.equal(gr.at(c, 1), T.GROW, "the expanding wall filled its row");
+}
+{
+    // A rising flood drowns a digger caught under it.
+    const { g, events, run } = lab(["WWWWW", "W...W", "W...W", "W...W", "WP..W", "WWWWW"], {
+        floodAt: 0.5,
+        floodEvery: 0.25,
+    });
+    run(none, 12);
+    assert.ok(events.includes("flood") && g.phase === "dead", "the flood rises and drowns");
+}
+{
+    // Replays: traces pack and unpack, and replaying the solver's inputs finishes the cave again.
+    const t = [0, 0, 0, 0, 2, 2, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 17];
+    assert.deepEqual(unpack(pack(t)), t, "a trace survives packing");
+    const cv = caveFor(9);
+    const sol = solve(cv);
+    const g = new Game(cv.n, { cave: cv });
+    let k = 0;
+    for (let i = 0; i < 20000 && g.phase !== "complete" && g.phase !== "over"; i++)
+        g.tick(g.phase === "play" && k < sol.trace.length ? decode(sol.trace[k++]) : none);
+    assert.equal(g.phase, "complete", "a recorded run replays to the same finish (the rules are deterministic)");
+}
+{
+    // Easy rewinds a death once per cave: no life lost, play goes on.
+    const g = new Game(0, { skill: "easy" });
+    g.load(0, parseCave(["WWWWWWWWWWWWW", "WP         fW", "WWWWWWWWWWWWW"], { need: 5 }));
+    const events: GameEvent[] = [];
+    g.onEvent = (e) => events.push(e);
+    for (let i = 0; i < 200 && !events.includes("rewind"); i++) g.tick(none);
+    assert.ok(events.includes("die") && events.includes("rewind"), "Easy rewinds a death");
+    assert.equal(g.lives, SKILLS.easy.lives, "without losing a life");
+    assert.equal(g.phase, "play");
+}
+{
+    // Gem rush: the clock is RUSH_SECONDS and the bell ends the run with the gems as the score.
+    const g = new Game(0, { mode: "rush", cave: parseCave(["WWWWW", "WPddW", "WWWWW"]) });
+    assert.equal(g.time, RUSH_SECONDS);
+    for (let i = 0; i < 16; i++) g.tick(none);
+    g.tick(go("right"));
+    for (let i = 0; i < RUSH_SECONDS / TICK + 4; i++) g.tick(none);
+    assert.ok(g.phase === "over" && g.result?.points === 1, "rush ends on the bell, scoring the gems");
+    // Single-cave mode ends the run when the cave is done, instead of loading the next.
+    const one = new Game(0, { mode: "single", cave: parseCave(["WWWWW", "WPdXW", "WWWWW"], { need: 1 }) });
+    for (let i = 0; i < 16; i++) one.tick(none);
+    for (let i = 0; i < 80 && one.phase !== "over"; i++) one.tick(go("right"));
+    assert.equal(one.phase, "over", "a single cave ends the run");
 }
 {
     // Pace scales game time: at 0.75, one real second runs six ticks, not eight.

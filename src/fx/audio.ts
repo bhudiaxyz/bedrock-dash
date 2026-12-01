@@ -16,6 +16,7 @@
  *     0 = rest), an oom-pah triangle bass (Em Em C D Em Em G F#), and noise hats.
  *     setMusicIntensity(0..1) raises the tempo from 132 to 176 BPM; main.ts drives it from
  *     how little time is left.
+ *   - suspendAudio(): main.ts's idle loop stops all audio work; unlock() resumes it.
  *   - toggleMute() / isMuted(): master on / off, persisted in localStorage 'bd-muted'.
  *
  * Usage
@@ -45,6 +46,13 @@ export const sfx = {
     bonus: () => tone(1600 + Math.random() * 300, 0.03, "square", 0.025),
     extra: () => [784, 1046, 1318, 1568].forEach((f, i) => tone(f, 0.1, "square", 0.06, f, now() + i * 0.08)),
     over: () => [392, 330, 262, 196].forEach((f, i) => tone(f, 0.4, "triangle", 0.12, f, now() + i * 0.3)),
+    pickup: () => [660, 990].forEach((f, i) => tone(f, 0.07, "triangle", 0.06, f * 1.2, now() + i * 0.05)),
+    fuse: () => noise(0.5, 0.05, 6000),
+    unlock: () => [440, 554, 659].forEach((f, i) => tone(f, 0.1, "square", 0.05, f, now() + i * 0.06)),
+    flood: () => (noise(1.2, 0.1, 500), tone(70, 1.2, "triangle", 0.1, 50)),
+    rewind: () => tone(1400, 0.5, "sine", 0.06, 200),
+    /** A rock is about to come down on the digger. */
+    warn: () => tone(1000, 0.05, "square", 0.04, 700),
     /** One per second over the last ten seconds of the clock. */
     tickLow: () => tone(1200, 0.04, "square", 0.04, 1200),
     uiMove: () => tone(1320, 0.035, "sine", 0.035, 1500),
@@ -96,6 +104,11 @@ export function toggleMute() {
 }
 
 export const isMuted = () => muted;
+
+/** Idle: suspend the AudioContext (stops all audio work); unlock() resumes it. */
+export function suspendAudio() {
+    if (ctx?.state === "running") void ctx.suspend();
+}
 
 /** 0 = calm, 1 = nearly out of time. */
 export function setMusicIntensity(v: number) {

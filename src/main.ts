@@ -10,31 +10,49 @@
  *   - startup(): the boot sequence behind the splash, one STEPS stage at a time: detect the tier
  *     (or explain a missing WebGL2), bring the voxel emblem to life (render/emblem.ts), build the
  *     View, build the attract cave, pre-compile the shaders (view.warmup), wait for fonts
- *     (capped at 1.5 s), then show the main menu. step()
- *     lights the splash's gem pips, names the stage, and yields two frames so it paints.
- *   - showMenu() / startRun(n): switch between the splash menu and a run. Continue starts at the
- *     deepest cave reached; Cave select lists every one reached so far, with stars and bests;
- *     Difficulty cycles Easy / Normal / Hard (saved, and applied to the next run).
- *   - onEvent(e, c, r, strength): Game events → sfx, effects at the cell (crumbling dirt, landing
- *     impacts, blasts), HUD messages, saves (per-cave results), game over. When the exit opens the
- *     run is held for EXIT_SHOW_MS while the camera shows it.
- *   - frame(): rAF loop — update the run (unless paused) or the attract game, drive the HUD and
- *     the music tempo (from the clock), and view.sync().
+ *     (capped at 1.5 s), then show the main menu. step() lights the splash's gem pips, names the
+ *     stage, and yields two frames so it paints.
+ *   - showMenu(): Play shared cave (for a #cave= link), Continue, New game, Daily cave, Gem rush,
+ *     Cave select (stars, bests, and ▶ to watch a cave's best run), Cave editor, Difficulty,
+ *     How to play, Sound.
+ *   - Runs (`Run`): classic (cave after cave), daily (today's cave), rush (gem rush), custom (an
+ *     editor or shared cave) and replay (a recorded best run, fed tick by tick).
+ *   - onEvent(g, e, c, r, strength): effects for any game (attract included); for the live run
+ *     also sound, HUD messages, the gem's flight to the counter, saves (results, replays), and the
+ *     holds: the exit reveal (EXIT_SHOW_MS) and the death moment (DEATH_MS, a freeze and a flash).
+ *   - Attract mode: behind the menu the solver's own run of each ATTRACT cave replays, silently.
+ *   - frame(): rAF loop — update the run (unless paused or held) or the attract game, drive the
+ *     HUD, the music tempo (from the clock) and the falling-rock warning, then view.sync().
+ *   - Idle (wake() / asleep()): when nothing simulates (paused; a sheet or the editor open on the
+ *     menu; reduced motion; on touch devices MENU_NAP s without input) the loop runs SETTLE s
+ *     more, then stops, marks body.idle (the splash emblem stops too) and suspends audio. Input,
+ *     resize, a visible tab or a gamepad press (polled slowly while idle) wakes it. On touch
+ *     devices the menu's attract cave renders at MENU_FPS.
  *   - Commands: Esc / Start pause, M mute, R restart (paused), arrows / d-pad in menus.
  *
  * Highlights
- *   - The attract cave changes every ATTRACT_SECONDS behind the menu, the camera drifting over it.
  *   - A hidden tab or lost focus pauses a run and releases held keys.
  *   - window.__game exposes the live Game read-only for browser smoke tests.
  *
- * See also: core/game.ts, render/view.ts, ui/menu.ts, ui/hud.ts, player/input.ts, fx/audio.ts;
- * CONTRIBUTING.md "3. Architecture" and "8. UI, menus and progress".
+ * See also: core/game.ts, core/replay.ts, render/view.ts, ui/menu.ts, ui/editor.ts, ui/hud.ts,
+ * player/input.ts, fx/audio.ts; CONTRIBUTING.md "3. Architecture", "8. UI, menus and progress" and "9. Frame loop and idle".
  */
 import "./styles.css";
-import { AMOEBA_MAX, Game, type GameEvent, type Skill } from "./core/game";
+import { AMOEBA_MAX, Game, RUSH_SECONDS, type GameEvent, type Input, type Mode, type Skill } from "./core/game";
 import { applyUiColors, COLORS, themeFor } from "./core/palette";
-import { markHelpSeen, record, recordCave, save, setSkill } from "./core/save";
-import { isMuted, setMusicIntensity, sfx, toggleMute, unlock } from "./fx/audio";
+import { decode, pack, unpack } from "./core/replay";
+import {
+    loadReplay,
+    markHelpSeen,
+    record,
+    recordCave,
+    recordDaily,
+    recordRush,
+    save,
+    saveReplay,
+    setSkill,
+} from "./core/save";
+import { isMuted, setMusicIntensity, sfx, suspendAudio, toggleMute, unlock } from "./fx/audio";
 import {
     clearInput,
     consumeTap,
@@ -51,6 +69,7 @@ import { voxelEmblem } from "./render/emblem";
 import { animatePreviews } from "./render/preview";
 import { View } from "./render/view";
 import { drawHud, message } from "./ui/hud";
+import { caveFromCode, openEditor } from "./ui/editor";
 import {
     caveSelectBody,
     closeSheet,
@@ -66,11 +85,11 @@ import {
     showSheet,
     wireHowTo,
 } from "./ui/menu";
-import { T } from "./world/caves";
-import { tipFor } from "./world/levels";
+import { T, type Cave } from "./world/caves";
+import { caveFor, dailyCave, dayNumber, rushCave, tipFor } from "./world/levels";
+import { solve } from "./world/solver";
 
-const IDLE = { up: false, down: false, left: false, right: false, snap: false };
-const ATTRACT_SECONDS = 10;
+const IDLE: Input = { up: false, down: false, left: false, right: false, snap: false };
 /**
  * Touch play runs at this pace (game time per real second): a joypad steers less precisely than
  * keys, so the digger's 8 cells a second becomes 6. Rocks, creatures and the clock slow with it.
@@ -78,6 +97,19 @@ const ATTRACT_SECONDS = 10;
 const TOUCH_PACE = 0.75;
 /** Real milliseconds the game holds still while the camera shows the newly opened exit. */
 const EXIT_SHOW_MS = 1400;
+/** Real milliseconds a death freezes on screen (with a white flash) before the blast plays out. */
+const DEATH_MS = 380;
+/**
+ * Idle (after the sibling thrust-force project): when nothing simulates the loop runs SETTLE
+ * seconds more, then stops and suspends audio until input wakes it. On touch devices the menu's
+ * attract cave also renders at MENU_FPS, and sleeps after MENU_NAP seconds without a touch.
+ */
+const SETTLE = 0.6,
+    MENU_FPS = 30,
+    MENU_NAP = 45;
+const STILL = matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** Longest an attract replay runs before the next cave (seconds of game time). */
+const ATTRACT_MAX = 45;
 const SKILL_ORDER: Skill[] = ["easy", "normal", "hard"];
 const SKILL_NAME: Record<Skill, string> = { easy: "Easy", normal: "Normal", hard: "Hard" };
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(3 - n);
@@ -91,21 +123,43 @@ const ARROWS: Record<string, [number, number]> = {
     ArrowRight: PAD_DIRS.right,
 };
 
+/** What the current run is, and how to start it again. */
+interface Run {
+    kind: "classic" | "daily" | "rush" | "custom" | "replay";
+    n: number;
+    cave?: Cave;
+    /** Recorded inputs for a replay, and how far through them it is. */
+    trace?: number[];
+    k?: number;
+    /** A custom cave from the editor: Play again goes back to it. */
+    fromEditor?: boolean;
+}
+
 let view: View;
 let settings: TierSettings;
 let governor: Governor;
 let owed = 0;
 let lastRender = 0;
 let attract: Game;
+let attractTrace: number[] = [];
+let attractTick = 0;
 let attractK = 0;
 let game: Game | null = null;
+let run: Run = { kind: "classic", n: 0 };
 let paused = false;
-let startN = 0;
 let shownN = -1;
+let shownCave: Cave | null = null;
 let lastSecond = -1;
-/** performance.now() until which the run is held (the exit reveal). */
+let warned = false;
+/** performance.now() until which the run is held (the exit reveal, the death moment). */
 let holdUntil = 0;
 let last = performance.now();
+// Idle: whether the loop is running, how long nothing has simulated, and the last input.
+let running = false;
+let idleFor = 0;
+let lastInput = performance.now();
+/** A cave shared by link (#cave=…). */
+const shared = location.hash.startsWith("#cave=") ? caveFromCode(location.hash.slice(6)) : null;
 
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!;
 const body = document.body;
@@ -150,14 +204,24 @@ async function startup() {
         if (game && !paused && game.phase !== "over") showPause("pause");
     };
     await step(2);
-    attract = new Game(ATTRACT[0], { demo: true });
+    nextAttract();
     await step(3);
     await view.warmup(attract);
     await step(4);
     await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
     await step(STEPS.length);
-    requestAnimationFrame(frame);
     showMenu();
+    wake();
+}
+
+/** The next attract cave, playing the solver's own run of it (silently: effects only). */
+function nextAttract() {
+    const n = ATTRACT[attractK++ % ATTRACT.length];
+    const cv = caveFor(n);
+    attractTrace = solve(cv).trace;
+    attractTick = 0;
+    attract = new Game(n, { cave: cv, mode: "single" });
+    attract.onEvent = (e, c, r, s) => onEvent(attract, e, c, r, s);
 }
 
 function showMenu() {
@@ -169,12 +233,40 @@ function showMenu() {
     hideIntro();
     $("#boot").classList.add("ready");
     $(".ls-best").textContent = save.best ? `Best score ${save.best}` : "";
+    const today = dayNumber();
     renderMainMenu([
-        ...(save.reached > 0
-            ? [{ label: "Continue", hint: `Cave ${save.reached + 1}`, action: () => startRun(save.reached) }]
+        ...(shared
+            ? [{ label: "Play shared cave", action: () => startRun({ kind: "custom", n: shared.n, cave: shared }) }]
             : []),
-        { label: "New game", action: () => (save.seenHelp ? startRun(0) : howTo(() => startRun(0))) },
+        ...(save.reached > 0
+            ? [
+                  {
+                      label: "Continue",
+                      hint: `Cave ${save.reached + 1}`,
+                      action: () => startRun({ kind: "classic", n: save.reached }),
+                  },
+              ]
+            : []),
+        {
+            label: "New game",
+            action: () =>
+                save.seenHelp ? startRun({ kind: "classic", n: 0 }) : howTo(() => startRun({ kind: "classic", n: 0 })),
+        },
+        {
+            label: "Daily cave",
+            hint: save.daily.day === today && save.daily.best ? `Best today ${save.daily.best}` : "New today",
+            action: () => startRun({ kind: "daily", n: 0, cave: dailyCave(today) }),
+        },
+        {
+            label: "Gem rush",
+            hint: save.rushBest ? `Record ${save.rushBest} gems` : `${RUSH_SECONDS} seconds`,
+            action: () => {
+                const cv = rushCave((Math.random() * 2 ** 32) >>> 0);
+                startRun({ kind: "rush", n: cv.n, cave: cv });
+            },
+        },
         { label: "Cave select", disabled: save.reached === 0, action: caveSelect },
+        { label: "Cave editor", action: editor },
         {
             label: `Difficulty: ${SKILL_NAME[save.skill]}`,
             action: () => (setSkill(SKILL_ORDER[(SKILL_ORDER.indexOf(save.skill) + 1) % 3]), showMenu()),
@@ -184,12 +276,32 @@ function showMenu() {
     ]);
 }
 
+function editor() {
+    openEditor({
+        onPlay: (cave) => startRun({ kind: "custom", n: cave.n, cave, fromEditor: true }),
+        onClose: showMenu,
+    });
+}
+
 function caveSelect() {
     showSheet({
         title: "Cave select",
-        body: caveSelectBody(save.reached, save.caves, (n) => (closeSheet(), startRun(n))),
+        body: caveSelectBody(
+            save.reached,
+            save.caves,
+            (n) => (closeSheet(), startRun({ kind: "classic", n })),
+            (n) => !!loadReplay(n),
+            (n) => (closeSheet(), watch(n))
+        ),
         actions: [{ label: "Back", kbd: "Esc", action: closeSheet }],
     });
+}
+
+/** Watch cave n's best recorded run. */
+function watch(n: number) {
+    const rep = loadReplay(n);
+    if (!rep) return;
+    startRun({ kind: "replay", n, trace: unpack(rep.trace), k: 0 }, rep.skill, rep.deaths);
 }
 
 function howTo(then?: () => void) {
@@ -214,19 +326,38 @@ function bindings() {
     return `<dl class="bindings">${HELP.map(([k, a]) => `<dt>${k}</dt><dd>${a}</dd>`).join("")}</dl>`;
 }
 
-function startRun(n: number) {
+const MODE: Record<Run["kind"], Mode> = {
+    classic: "classic",
+    daily: "single",
+    rush: "rush",
+    custom: "single",
+    replay: "single",
+};
+
+function startRun(r: Run, skill = save.skill, deaths = 0) {
     unlock();
-    startN = n;
-    game = new Game(n, { skill: save.skill });
-    game.pace = isTouch ? TOUCH_PACE : 1;
-    game.onEvent = onEvent;
+    run = r;
+    // Daily caves and gem rush play at Normal, so everyone's scores compare.
+    const sk = r.kind === "daily" || r.kind === "rush" ? "normal" : skill;
+    game = new Game(r.n, { skill: sk, cave: r.cave, mode: MODE[r.kind] });
+    if (deaths) {
+        // A replay reseeds the attempt it recorded (its death count seeds the randomness).
+        game.deaths = deaths;
+        game.load(r.n, r.cave);
+    }
+    game.pace = isTouch && r.kind !== "replay" ? TOUCH_PACE : 1;
+    const g = game;
+    g.onEvent = (e, c, row, s) => onEvent(g, e, c, row, s);
     shownN = -1;
+    shownCave = null;
     holdUntil = 0;
+    warned = false;
     paused = false;
     clearInput();
     $("#boot").classList.remove("ready");
     $("#pause").classList.remove("open");
     $("#hud").hidden = false;
+    $("#hud").dataset.mode = r.kind;
     body.classList.add("playing");
     if (isTouch) document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => {});
 }
@@ -239,22 +370,31 @@ function flash() {
     el.classList.add("on");
 }
 
-function onEvent(e: GameEvent, c: number, r: number, strength = 0) {
-    const g = game!;
-    sfx[e]?.();
+/** A collected gem flies from where it was to the HUD's gem counter. */
+function flyGem(c: number, r: number) {
+    const from = view.screenOf(c, r),
+        to = $(".h-need").getBoundingClientRect();
+    const el = document.createElement("i");
+    el.className = "gem-fly";
+    el.style.left = `${from.x}px`;
+    el.style.top = `${from.y}px`;
+    body.append(el);
+    requestAnimationFrame(() => {
+        el.style.transform = `translate(${to.left + 10 - from.x}px, ${to.top + to.height / 2 - from.y}px) scale(0.5) rotate(45deg)`;
+        el.style.opacity = "0.2";
+    });
+    setTimeout(() => el.remove(), 650);
+}
+
+function onEvent(g: Game, e: GameEvent, c: number, r: number, strength = 0) {
+    const live = g === game;
     const gem = themeFor(g.n).gem;
-    if (e === "gem") {
+    // Effects, for any game (the attract mode too).
+    if (e === "gem" || e === "pickup") {
         view.burst(c, r, gem, 22);
         view.halo(c, r, gem);
     }
-    if (e === "open") {
-        view.burst(c, r, COLORS.exit, 60, 6);
-        flash();
-        message("The exit is open!");
-        // Hold the run and show where the exit is, then come back.
-        holdUntil = performance.now() + EXIT_SHOW_MS;
-        view.showExit(EXIT_SHOW_MS / 1000);
-    }
+    if (e === "open") view.burst(c, r, COLORS.exit, 60, 6);
     if (e === "dig") view.crumble(c, r);
     if (e === "thud" || e === "clink") view.impact(c, r, strength, e === "clink");
     if (e === "boom") {
@@ -263,23 +403,67 @@ function onEvent(e: GameEvent, c: number, r: number, strength = 0) {
         view.halo(c, r, isGem ? COLORS.boomGem : COLORS.boom);
         view.blast(c, r, isGem);
     }
-    if (e === "die") navigator.vibrate?.(140);
+    if (!live) return;
+
+    sfx[e as keyof typeof sfx]?.();
+    if (e === "gem" || e === "open") flyGem(c, r);
+    if (e === "open") {
+        flash();
+        message(run.kind === "rush" ? "" : "The exit is open!");
+        // Hold the run and show where the exit is, then come back.
+        holdUntil = performance.now() + EXIT_SHOW_MS;
+        view.showExit(EXIT_SHOW_MS / 1000);
+    }
+    if (e === "die") {
+        // The death moment: a freeze and a white flash, so you can see what got you.
+        navigator.vibrate?.(140);
+        flash();
+        holdUntil = performance.now() + DEATH_MS;
+    }
+    if (e === "pickup")
+        message(g.cells.includes(T.DOOR) && g.hasKey ? "You have the key" : "A bomb! Press E to arm it");
+    if (e === "unlock") message("Unlocked!");
+    if (e === "flood") message("The water's rising!");
+    if (e === "rewind") message("Rewound: a second chance", 2200);
     if (e === "timeout") message("Out of time!");
     if (e === "magic") message("The magic wall hums…");
     if (e === "amoeba")
         message(g.amoebaCount >= AMOEBA_MAX ? "The amoeba hardened into boulders" : "The amoeba turned to gems!");
     if (e === "extra")
         message(g.cave.intermission && g.phase === "complete" ? "Bonus cleared: extra life!" : "Extra life!");
-    if (e === "complete") {
-        record(g.score, g.n + 1);
-        if (g.result) {
+    if (e === "complete" && g.result) {
+        if (run.kind === "classic") {
+            record(g.score, g.n + 1);
             const best = recordCave(g.n, g.result);
+            if (best) saveReplay(g.n, { skill: g.skill, deaths: g.attemptDeaths, trace: pack(g.trace) });
             message(`Cave clear! ${stars(g.result.stars)}${best ? "  New best" : ""}`, 2600);
-        }
+        } else if (run.kind === "daily") {
+            const best = recordDaily(dayNumber(), g.result.points);
+            message(`Daily cave clear! ${stars(g.result.stars)}${best ? "  Best today" : ""}`, 2600);
+        } else if (run.kind !== "replay") message(`Cave clear! ${stars(g.result.stars)}`, 2600);
     }
     if (e === "over") {
-        record(g.score, g.n);
+        if (run.kind === "classic") record(g.score, g.n);
+        if (run.kind === "rush") recordRush(g.got);
         showPause("over");
+    }
+}
+
+function overText(g: Game) {
+    const res = g.result;
+    switch (run.kind) {
+        case "rush":
+            return `Time! ${g.got} gems. Record ${Math.max(save.rushBest, g.got)}.`;
+        case "daily":
+            return res
+                ? `Cleared, ${stars(res.stars)}, ${res.points} points. Best today ${save.daily.best}.`
+                : "Out of lives. Try again?";
+        case "custom":
+            return res ? `Cleared, ${stars(res.stars)}, ${res.points} points.` : "Out of lives.";
+        case "replay":
+            return "That's the best run so far.";
+        default:
+            return `Score ${g.score}. Best ${Math.max(save.best, g.score)}. You reached cave ${g.n + 1}.`;
     }
 }
 
@@ -289,17 +473,36 @@ function showPause(kind: "pause" | "over") {
     clearInput();
     const el = $("#pause");
     el.dataset.kind = kind;
-    $("#pause-title").textContent = kind === "over" ? "Game over" : "Paused";
-    $("#pause .p-score").textContent =
-        kind === "over"
-            ? `Score ${g.score}. Best ${Math.max(save.best, g.score)}. You reached cave ${g.n + 1}.`
-            : `Cave ${g.n + 1}, ${g.cave.name}. Score ${g.score}.`;
+    const done = g.result && run.kind !== "classic";
+    $("#pause-title").textContent =
+        kind === "pause"
+            ? "Paused"
+            : run.kind === "rush"
+              ? "Gem rush"
+              : run.kind === "replay"
+                ? "Replay"
+                : done
+                  ? "Cave clear"
+                  : "Game over";
+    $("#pause .p-score").textContent = kind === "over" ? overText(g) : `${g.cave.name}. Score ${g.score}.`;
+    const again = run.kind === "replay" ? "Watch again" : run.kind === "rush" ? "New rush" : "Play again";
+    const restartRun = () => {
+        if (run.kind === "replay") return watch(run.n);
+        if (run.kind === "rush") {
+            const cv = rushCave((Math.random() * 2 ** 32) >>> 0);
+            return startRun({ kind: "rush", n: cv.n, cave: cv });
+        }
+        startRun({ ...run, k: 0 });
+    };
     renderButtons($("#pause nav"), [
         ...(kind === "over"
-            ? [{ label: "Play again", kbd: "Enter", primary: true, action: () => startRun(startN) }]
+            ? [
+                  { label: again, kbd: "Enter", primary: true, action: restartRun },
+                  ...(run.fromEditor ? [{ label: "Back to the editor", action: () => (showMenu(), editor()) }] : []),
+              ]
             : [
                   { label: "Resume", kbd: "Esc", primary: true, action: resume },
-                  { label: "Restart cave", kbd: "R", action: restart },
+                  ...(run.kind === "replay" ? [] : [{ label: "Restart cave", kbd: "R", action: restart }]),
               ]),
         { label: isMuted() ? "Sound: off" : "Sound: on", kbd: "M", action: () => (toggleMute(), showPause(kind)) },
         { label: "Main menu", kbd: "Q", action: showMenu },
@@ -317,7 +520,7 @@ function resume() {
 }
 
 function restart() {
-    if (!game) return;
+    if (!game || run.kind === "replay") return;
     resume();
     game.restart();
 }
@@ -328,45 +531,100 @@ function togglePause() {
     else showPause("pause");
 }
 
-function frame(now: number) {
+/** What the live run plays with this tick: the player's input, or a replay's next recorded one. */
+function liveInput(): Input | (() => Input) {
+    if (run.kind !== "replay") return readInput();
+    pollPads();
+    const g = game!;
+    return () => (g.phase === "play" && run.trace && run.k! < run.trace.length ? decode(run.trace[run.k!++]) : IDLE);
+}
+
+/** The intro card's line: the quota and clock, what to watch for, and an authored cave's tip. */
+function introFacts(g: Game) {
+    const cells = g.cave.cells;
+    const feats = [
+        cells.includes(T.HUNTER) && "hunters",
+        cells.includes(T.GEMBUG) && "gem bugs",
+        cells.includes(T.AMOEBA) && "amoeba",
+        cells.includes(T.MAGIC) && "a magic wall",
+        cells.includes(T.BOMB) && "bombs to pick up",
+        cells.includes(T.DOOR) && "a locked vault (find the key)",
+        (cells.includes(T.BELT_L) || cells.includes(T.BELT_R)) && "conveyors",
+        cells.includes(T.SLIME) && "slime",
+        cells.includes(T.GROW) && "growing walls",
+        g.cave.floodAt !== undefined && "a rising flood",
+    ].filter(Boolean) as string[];
+    const goal =
+        run.kind === "rush"
+            ? `Grab as many gems as you can in ${RUSH_SECONDS} seconds.`
+            : `Find ${g.need} gems in ${Math.round(g.time)} seconds.`;
+    const tip = run.kind === "classic" ? tipFor(g.n) : "";
+    return `${goal}${feats.length ? ` Watch for ${list(feats)}.` : ""}${tip ? ` ${tip}` : ""}`;
+}
+
+/** Restart a sleeping loop (any input, a resize, a menu change, a visible tab). */
+function wake() {
+    lastInput = performance.now();
+    idleFor = 0;
+    if (running || !view) return;
+    running = true;
+    body.classList.remove("idle");
+    last = lastRender = performance.now();
     requestAnimationFrame(frame);
-    // Cap the render rate on phones and tablets (60 fps even on 90 / 120 Hz screens).
-    if (settings.maxFps) {
+}
+
+/**
+ * Nothing simulates: a paused run; or the menu with a sheet or the editor open, reduced motion
+ * (the attract cave stays still), or on touch devices MENU_NAP seconds without input.
+ */
+function asleep(now: number) {
+    if (game) return paused;
+    return (
+        sheetOpen() || !!document.getElementById("editor") || STILL || (isTouch && now - lastInput > MENU_NAP * 1000)
+    );
+}
+
+function frame(now: number) {
+    // Idle time is real time (uncapped): slow devices must still settle after SETTLE seconds.
+    const elapsed = Math.max(0, (now - last) / 1000);
+    const raw = Math.min(0.05, elapsed);
+    idleFor = asleep(now) ? idleFor + elapsed : 0;
+    if (idleFor > SETTLE) {
+        running = false;
+        body.classList.add("idle");
+        suspendAudio();
+        return;
+    }
+    requestAnimationFrame(frame);
+    // Cap the render rate on phones and tablets (60 fps even on 90 / 120 Hz screens; the menu's
+    // attract cave at MENU_FPS).
+    const cap = !game && isTouch ? MENU_FPS : settings.maxFps;
+    if (cap) {
         owed += now - lastRender;
         lastRender = now;
-        const min = 1000 / settings.maxFps;
+        const min = 1000 / cap;
         if (owed < min - 1) return;
         owed = Math.min(owed - min, min);
     }
-    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
+    const dt = raw;
     if (game && !paused && game.phase === "play") governor.frame(now - last);
     last = now;
+    const held = now < holdUntil;
     if (game) {
         if (!paused) {
             const ticks = game.ticks;
-            if (now >= holdUntil) game.update(dt, readInput());
+            const inp = liveInput();
+            if (!held) game.update(dt, inp);
             if (game.ticks !== ticks) consumeTap();
         } else pollPads();
-        if (game.n !== shownN) {
+        if (game.n !== shownN || game.cave !== shownCave) {
             shownN = game.n;
+            shownCave = game.cave;
             governor.reset();
-            const c = game.cave;
-            const cells = c.cells;
-            const feats = [
-                cells.includes(T.HUNTER) && "hunters",
-                cells.includes(T.GEMBUG) && "gem bugs",
-                cells.includes(T.AMOEBA) && "amoeba",
-                cells.includes(T.MAGIC) && "a magic wall",
-            ].filter(Boolean);
-            const tip = tipFor(game.n);
-            showIntro(
-                game.n,
-                c.name,
-                `Find ${game.need} gems in ${Math.round(game.time)} seconds.${feats.length ? ` Watch for ${list(feats as string[])}.` : ""}${tip ? ` ${tip}` : ""}`
-            );
-            record(game.score, game.n);
+            showIntro(game.n, game.cave.name, introFacts(game), run.kind);
+            if (run.kind === "classic") record(game.score, game.n);
         }
-        drawHud(game, save.best);
+        drawHud(game, save.best, run.kind);
         const left = game.time;
         if (game.phase === "play" && game.alive && left < 10 && Math.ceil(left) !== lastSecond) {
             lastSecond = Math.ceil(left);
@@ -375,22 +633,28 @@ function frame(now: number) {
         setMusicIntensity(game.phase === "play" ? (0.3 - left / game.cave.time) / 0.3 : 0);
     } else {
         pollPads();
-        attract.update(dt, IDLE);
-        if (attract.clock > ATTRACT_SECONDS) attract = new Game(ATTRACT[++attractK % ATTRACT.length], { demo: true });
+        const a = attract;
+        attract.update(dt, () =>
+            a.phase === "play" && attractTick < attractTrace.length ? decode(attractTrace[attractTick++]) : IDLE
+        );
+        if (attract.phase === "over" || attract.clock > ATTRACT_MAX) nextAttract();
     }
     view.overview = !!game && !paused && overview();
-    view.sync(game ?? attract, game && (paused || now < holdUntil) ? 0 : dt);
+    view.sync(game ?? attract, game && (paused || held) ? 0 : dt);
+    // A rock about to come down on the digger: one warning beep as the danger starts.
+    if (game && view.doomed && !warned) sfx.warn();
+    warned = view.doomed;
 }
 
 const list = (a: string[]) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`);
 
 function inMenu() {
-    return !game || paused || sheetOpen();
+    return (!game || paused || sheetOpen()) && !document.getElementById("editor");
 }
 
 function wireEvents() {
     addEventListener("keydown", (e) => {
-        if (e.repeat) return;
+        if (e.repeat || document.getElementById("editor")) return;
         if (e.code === "Escape") {
             if (menuBack()) return;
             if (game && game.phase !== "over") togglePause();
@@ -410,6 +674,7 @@ function wireEvents() {
         }
     });
     setPadHandler((b) => {
+        wake();
         if (b === "pause") return togglePause();
         if (!inMenu()) return;
         if (b in PAD_DIRS) menuNav(...PAD_DIRS[b]);
@@ -417,10 +682,16 @@ function wireEvents() {
         else if (b === "back" && !menuBack() && game && paused) resume();
     });
     $("#t-pause").addEventListener("pointerdown", (e) => (e.preventDefault(), togglePause()));
+    // Gamepads can't wake a sleeping loop by events, so poll their buttons slowly while idle.
+    setInterval(() => !running && pollPads(), 120);
+    // Any input or resize wakes a sleeping loop (and resets the menu's nap timer).
+    for (const ev of ["keydown", "pointerdown", "pointermove", "wheel", "resize"] as const)
+        addEventListener(ev, wake, { passive: true });
     addEventListener("blur", clearInput);
     document.addEventListener("visibilitychange", () => {
         governor?.reset();
         if (document.hidden && game && !paused && game.phase !== "over") showPause("pause");
+        if (!document.hidden) wake();
     });
     $(".ls-controls").textContent = isTouch
         ? "Tap a menu item to begin"

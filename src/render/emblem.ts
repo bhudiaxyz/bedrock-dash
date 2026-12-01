@@ -13,7 +13,8 @@
  *     emblem so its depth shows. Returns false (SVG kept) when WebGL isn't available.
  *
  * Highlights
- *   - Renders only while the splash shows (not in play, not in a hidden tab).
+ *   - Renders only while the splash shows (not in play, not in a hidden tab, not while the main
+ *     loop is idle).
  *   - Reduced motion: one still frame.
  *
  * See also: index.html (.ls-emblem), main.ts (startup), render/models.ts.
@@ -168,7 +169,9 @@ export function voxelEmblem(host: HTMLElement): boolean {
     const t0 = performance.now();
     const frame = (now: number) => {
         requestAnimationFrame(frame);
-        if (document.hidden || document.body.classList.contains("playing")) return;
+        // Not while playing, nor while main.ts's loop sleeps (body.idle): no drawing, no GPU work.
+        const b = document.body.classList;
+        if (document.hidden || b.contains("playing") || b.contains("idle")) return;
         draw((now - t0) / 1000);
     };
     requestAnimationFrame(frame);

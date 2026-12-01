@@ -9,8 +9,9 @@
  *   - difficulty(n): the knobs for cave n (0-based). With band = ⌊n / 5⌋ and
  *     within = (n mod 5) / 4, progress is t = (band + 0.25·within) / 9.25, saturating at
  *     cave 50 (MAX_DIFFICULTY_AT).
- *   - New things arrive one at a time: hunters (fireflies and kin) from cave 2, gem bugs from
- *     cave 3, amoeba from cave 4, magic walls from cave 6 (MECHANICS). Every fifth cave is a
+ *   - New things arrive one at a time (MECHANICS): hunters (fireflies and kin) from cave 2, gem
+ *     bugs from 3, amoeba from 4, magic walls from 6, bombs from 8, keys and locked vaults from 11,
+ *     conveyors from 13, slime from 16, expanding walls from 19, a rising flood from 22. Every fifth cave is a
  *     small bonus intermission (isIntermission).
  *   - BAND_NAMES: the intro card's label for each band.
  *
@@ -39,7 +40,18 @@ export const BAND_NAMES = [
 ];
 
 /** Cave index (0-based) where each mechanic first appears. */
-export const MECHANICS = { hunters: 1, gembugs: 2, amoeba: 3, magic: 5 };
+export const MECHANICS = {
+    hunters: 1,
+    gembugs: 2,
+    amoeba: 3,
+    magic: 5,
+    bombs: 7,
+    keys: 10,
+    belts: 12,
+    slime: 15,
+    grow: 18,
+    flood: 21,
+};
 
 export interface Difficulty {
     /** 0..1 progress along the curve. */
@@ -57,6 +69,13 @@ export interface Difficulty {
     /** Chance the cave has an amoeba pocket / a magic wall (0 before the mechanic arrives). */
     amoeba: number;
     magic: number;
+    /** Bomb pickups, and the chances of a locked vault, a conveyor, a slime shelf, expanding walls and a flood. */
+    bombs: number;
+    keys: number;
+    belts: number;
+    slime: number;
+    grow: number;
+    flood: number;
     /** Share of the reachable gems the exit asks for. */
     need: number;
     /** Seconds on the clock. */
@@ -85,6 +104,12 @@ export function difficulty(n: number): Difficulty {
         gembugs: n < MECHANICS.gembugs ? 0 : R(1, 4),
         amoeba: n < MECHANICS.amoeba ? 0 : L(0.35, 0.6),
         magic: n < MECHANICS.magic ? 0 : L(0.35, 0.5),
+        bombs: n < MECHANICS.bombs ? 0 : R(1, 3),
+        keys: n < MECHANICS.keys ? 0 : L(0.4, 0.6),
+        belts: n < MECHANICS.belts ? 0 : L(0.3, 0.5),
+        slime: n < MECHANICS.slime ? 0 : L(0.3, 0.5),
+        grow: n < MECHANICS.grow ? 0 : L(0.25, 0.45),
+        flood: n < MECHANICS.flood ? 0 : L(0.25, 0.4),
         need: L(0.4, 0.72),
         time: R(160, 100),
         gemValue: R(10, 25),

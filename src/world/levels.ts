@@ -16,6 +16,9 @@
  *     quota is trimmed to what it managed and the cave is re-proven. `solved` records the bot's
  *     time, which floors the clock (core/game.ts SOLVE_MARGIN).
  *
+ *   - dailyCave(day) / rushCave(seed): the daily cave (one seeded, proven cave per UTC day, built at
+ *     DAILY_LEVEL) and a gem rush cave (random each time, built at RUSH_LEVEL).
+ *
  * Highlights
  *   - core/game.ts imports caveFor and this module imports the solver, which imports Game: a
  *     cycle that is safe because nothing in any of them runs at import time.
@@ -212,6 +215,29 @@ export function caveFor(n: number): Cave {
     return cv;
 }
 
+/** Difficulty level (cave index) the daily cave and gem rush are built at. */
+export const DAILY_LEVEL = 22,
+    RUSH_LEVEL = 12;
+
+/** Today's day number (UTC), the daily cave's seed: the same cave for everyone, all day. */
+export const dayNumber = (d = new Date()) =>
+    Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 864e5);
+
+/** The daily cave for day number `day`: generated at DAILY_LEVEL from the day, and proven. */
+export function dailyCave(day: number): Cave {
+    const cv = proven(DAILY_LEVEL, Math.imul(day, 2654435761) >>> 0);
+    const date = new Date(day * 864e5).toISOString().slice(0, 10);
+    return { ...cv, name: `Daily cave ${date}` };
+}
+
+/** A fresh gem rush cave (a random seed each time; no exit, so nothing to prove). */
+export function rushCave(seed: number): Cave {
+    for (let attempt = 0; ; attempt++) {
+        const cv = generateAttempt(RUSH_LEVEL, attempt, seed);
+        if (cv) return { ...cv, name: "Gem rush" };
+    }
+}
+
 /** The intro card's tip for cave n (authored caves only). */
 export const tipFor = (n: number) => AUTHORED[n]?.tip ?? "";
 
@@ -230,10 +256,10 @@ function authored(n: number): Cave {
     });
 }
 
-function proven(n: number): Cave {
+function proven(n: number, base?: number): Cave {
     let last: Cave | null = null;
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-        const cv = generateAttempt(n, attempt);
+        const cv = generateAttempt(n, attempt, base);
         if (!cv) continue;
         last = cv;
         let s = solve(cv);

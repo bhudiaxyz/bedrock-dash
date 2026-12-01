@@ -15,7 +15,8 @@
  *     differently, so a dirt field never repeats visibly.
  *   - caveTiles(theme, seed): brick (theme.brickStyle: running bond, ashlar blocks or cobbles,
  *     every stone its own shade), steel (theme.steelStyle: riveted, diamond tread or banded, all
- *     with the same bevelled rim), magic wall (brick with rune grooves, plus a glow map), amoeba.
+ *     with the same bevelled rim), magic wall (brick with rune grooves, plus a glow map), amoeba,
+ *     cracked brick (after a nearby blast), a locked door, slime, a conveyor and a growing wall.
  *   - backdropTextures(theme, seed): the back wall seen through dug tunnels, in three layers:
  *       1. the theme gradient, quantised into flat bands;
  *       2. natural rock (theme.wall, mottled with soft patches of a second seeded style):
@@ -698,5 +699,90 @@ export function caveTiles(th: Theme, seed: number) {
         },
         seed + 15
     );
-    return { brick, steel, magic, magicGlow, amoeba };
+    // Brick cracked by a nearby blast: the same bond with dark fractures across it.
+    const brickCracked = canvasTex(
+        16,
+        (g, r) => {
+            BRICK[th.brickStyle](g, r, th.brick);
+            g.fillStyle = "rgba(0,0,0,0.65)";
+            for (let k = 0; k < 3; k++) {
+                let x = 3 + Math.floor(r() * 10),
+                    y = 0;
+                while (y < 16) {
+                    px(g, x, y);
+                    y++;
+                    if (r() < 0.5) x += r() < 0.5 ? -1 : 1;
+                }
+            }
+        },
+        seed + 11
+    );
+    // Locked door: banded planks with a brass lock plate (its keyhole glows in the glow map).
+    const door = canvasTex(
+        16,
+        (g) => {
+            g.fillStyle = "#6a4020";
+            g.fillRect(0, 0, 16, 16);
+            g.fillStyle = "#8a5a2a";
+            for (const x of [1, 6, 11]) g.fillRect(x, 0, 4, 16);
+            g.fillStyle = "#3a3a40";
+            for (const y of [2, 12]) g.fillRect(0, y, 16, 2);
+            g.fillStyle = "#d0a040";
+            g.fillRect(6, 6, 4, 5);
+            g.fillStyle = "#201010";
+            g.fillRect(7, 7, 2, 2);
+            g.fillRect(7, 9, 1, 1);
+        },
+        seed + 16
+    );
+    const slime = canvasTex(
+        16,
+        (g, r) => {
+            g.fillStyle = "#3a6a2a";
+            g.fillRect(0, 0, 16, 16);
+            for (let i = 0; i < 6; i++) {
+                const x = Math.floor(r() * 15),
+                    len = 3 + Math.floor(r() * 9);
+                g.fillStyle = r() < 0.5 ? "#6ab04a" : "#4a8a3a";
+                g.fillRect(x, 0, 2, len);
+                g.fillRect(x, len, 1, 1);
+            }
+            g.fillStyle = "rgba(255,255,255,0.35)";
+            for (let i = 0; i < 5; i++) px(g, Math.floor(r() * 16), Math.floor(r() * 16));
+        },
+        seed + 17
+    );
+    // A conveyor: dark rubber with chevrons (view.ts scrolls it the way it runs).
+    const belt = canvasTex(
+        16,
+        (g) => {
+            g.fillStyle = "#2a2a32";
+            g.fillRect(0, 0, 16, 16);
+            g.fillStyle = "#e0c040";
+            for (let y = 0; y < 16; y++) {
+                const d = Math.abs(y - 7.5) / 2;
+                g.fillRect(Math.floor(4 + d), y, 2, 1);
+                g.fillRect(Math.floor(12 + d) % 16, y, 2, 1);
+            }
+            g.fillStyle = "#6a6a7a";
+            g.fillRect(0, 0, 16, 2);
+            g.fillRect(0, 14, 16, 2);
+        },
+        seed + 18
+    );
+    // Growing wall: the cave's brick with outward arrows, so it reads as "this spreads".
+    const grow = canvasTex(
+        16,
+        (g, r) => {
+            BRICK.running(g, r, th.brick);
+            g.fillStyle = "rgba(255,240,180,0.75)";
+            for (const [x, dir] of [
+                [2, -1],
+                [13, 1],
+            ])
+                for (let k = 0; k < 3; k++) g.fillRect(x + dir * k, 7 - k, 1, 1 + k * 2);
+        },
+        seed + 19
+    );
+    return { brick, brickCracked, steel, magic, magicGlow, amoeba, door, slime, belt, grow };
 }

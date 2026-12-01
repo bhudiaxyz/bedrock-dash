@@ -10,8 +10,10 @@
  *   - gemGeometries(): two cuts, a brilliant (a faceted lathe) and an octahedron, flat-shaded so
  *     the facets catch the light as they turn.
  *   - glowTexture(): a soft radial dot for the additive halo behind each gem.
+ *   - bombGeometry() / keyGeometry(): the voxel bomb and key.
  *   - propModel(id): a little turntable model for How to play, posed like a Character:
- *       boulder rolls, gem spins and glows, amoeba wobbles, magic wall shimmers, exit flashes.
+ *       boulder rolls, gem spins and glows, amoeba wobbles, magic wall shimmers, exit flashes,
+ *       bomb and key turn, door / slime / growing wall show their tiles, the conveyor runs.
  *   - OBJECTS: Help's text for each (name, tag line, description).
  *
  * See also: render/view.ts (instancing), render/preview.ts; CONTRIBUTING.md "7. Rendering".
@@ -56,6 +58,37 @@ export function boulderGeometries() {
     });
 }
 
+/** A round black voxel bomb with a brass band and a fuse stub on top (the fuse glow is view.ts's). */
+export function bombGeometry() {
+    const boxes: Box[] = [];
+    for (let x = -3; x < 3; x++)
+        for (let y = -3; y < 3; y++)
+            for (let z = -3; z < 3; z++) {
+                const d = Math.hypot(x + 0.5, y + 0.5, z + 0.5);
+                if (d > 3.1) continue;
+                const shine = x < -1 && y > 0 ? 0x5a5a66 : 0x26262e;
+                boxes.push([x, y, z, 1, 1, 1, y === -1 ? 0xb08a3a : shine]);
+            }
+    boxes.push([-1, 3, -1, 2, 1, 2, 0x8a7a5a], [0, 4, 0, 1, 1, 1, 0xc0a070]);
+    return voxelGeometry(boxes, [0, 0.5, 0]);
+}
+
+/** A chunky gold voxel key: a ring bow, a shaft and two teeth. */
+export function keyGeometry() {
+    const gold = 0xf0c040,
+        dark = 0xb08820;
+    const boxes: Box[] = [
+        [-4, -1, 0, 1, 3, 1, gold],
+        [-1, -1, 0, 1, 3, 1, gold],
+        [-3, 2, 0, 2, 1, 1, gold],
+        [-3, -2, 0, 2, 1, 1, gold],
+        [0, 0, 0, 5, 1, 1, gold],
+        [3, -2, 0, 1, 2, 1, dark],
+        [1, -2, 0, 1, 2, 1, dark],
+    ];
+    return voxelGeometry(boxes, [0, 0, 0.5]);
+}
+
 export function gemGeometries() {
     const brilliant = new THREE.LatheGeometry(
         [
@@ -84,7 +117,8 @@ export function glowTexture() {
     return new THREE.CanvasTexture(c);
 }
 
-export type PropId = "boulder" | "gem" | "amoeba" | "magic" | "exit";
+export type PropId =
+    "boulder" | "gem" | "amoeba" | "magic" | "exit" | "bomb" | "key" | "door" | "belt" | "slime" | "grow";
 
 export const OBJECTS: { id: PropId; name: string; meta: string; blurb: string }[] = [
     {
@@ -116,6 +150,36 @@ export const OBJECTS: { id: PropId; name: string; meta: string; blurb: string }[
         name: "Magic wall",
         meta: "from cave 6",
         blurb: "Wakes up when something falls on it. For a while, boulders dropping through come out as gems, and gems as boulders. Then it goes dead for good.",
+    },
+    {
+        id: "bomb",
+        name: "Bomb",
+        meta: "from cave 8",
+        blurb: "Pick one up, press E (or ✹) to arm it, and step away: it's left burning where you stood and blows a 3 × 3 hole after two seconds. Brick, creatures and you included.",
+    },
+    {
+        id: "key",
+        name: "Key and door",
+        meta: "from cave 11",
+        blurb: "Gems locked in a brick vault behind a door. Find the key somewhere in the cave and the door opens for you.",
+    },
+    {
+        id: "belt",
+        name: "Conveyor",
+        meta: "from cave 13",
+        blurb: "Carries any rock resting on it to the end of the line, where it drops off. You can't stand on it.",
+    },
+    {
+        id: "slime",
+        name: "Slime",
+        meta: "from cave 16",
+        blurb: "A shelf that holds rocks, but not for long: now and then one seeps through to the space beneath.",
+    },
+    {
+        id: "grow",
+        name: "Growing wall",
+        meta: "from cave 19",
+        blurb: "Brick that spreads sideways into any open space beside it. Get through the gap before it closes.",
     },
 ];
 
@@ -150,8 +214,21 @@ export function propModel(id: PropId): Character {
             },
         };
     }
+    if (id === "bomb" || id === "key") {
+        const m = new THREE.Mesh(
+            id === "bomb" ? bombGeometry() : keyGeometry(),
+            new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: id === "key" ? 0.6 : 0.2 })
+        );
+        holder.add(m);
+        return { group, pose: (s) => void (m.rotation.y = s.t * 1.4) };
+    }
     const tiles = caveTiles(th, 1);
     const cube = new RoundedBoxGeometry(0.96, 0.96, 0.96, 2, 0.05);
+    if (id === "door" || id === "slime" || id === "grow" || id === "belt") {
+        const mat = new THREE.MeshStandardMaterial({ map: tiles[id], transparent: id === "slime", opacity: 0.9 });
+        holder.add(new THREE.Mesh(cube, mat));
+        return { group, pose: (s) => void (id === "belt" && (tiles.belt.offset.x = -s.t)) };
+    }
     if (id === "amoeba") {
         const m = new THREE.Mesh(
             cube,
