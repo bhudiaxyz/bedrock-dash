@@ -8,7 +8,8 @@
  * Operations
  *   - new Game(n, { demo }): starts at cave n (0-based). Demo games (the title screen's attract
  *     mode) run the cave with no digger and no clock.
- *   - update(dt, input): accumulates real time and runs fixed ticks (TICK, 8 Hz: one cell a tick).
+ *   - update(dt, input): accumulates real time × pace and runs fixed ticks (TICK, 8 Hz at pace 1:
+ *     one cell a tick).
  *   - tick: one scan of every cell, top row to bottom, left to right (the classic order). A cell
  *     moved into is marked scanned so nothing moves twice in a tick. By tile:
  *       boulder / gem  falls into space; rolls off anything round (boulder, gem, brick) when the
@@ -132,6 +133,12 @@ export class Game {
     ticks = 0;
     deaths = 0;
     readonly demo: boolean;
+    /**
+     * Game seconds per real second. Below 1 the whole cave runs slower (digger, rocks, creatures
+     * and clock together), so the puzzle and the moves it allows are unchanged. main.ts slows
+     * touch play (TOUCH_PACE).
+     */
+    pace = 1;
     onEvent: (e: GameEvent, c: number, r: number) => void = () => {};
     private acc = 0;
     private nextExtra = EXTRA_LIFE;
@@ -192,7 +199,7 @@ export class Game {
     }
 
     update(dt: number, input: Input) {
-        this.acc += Math.min(dt, 0.25);
+        this.acc += Math.min(dt, 0.25) * this.pace;
         while (this.acc >= TICK) {
             this.acc -= TICK;
             this.tick(input);

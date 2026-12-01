@@ -15,7 +15,7 @@
  *      hug the left wall and explode next to the digger; gem bugs explode into nine gems;
  *      the quota opens the exit and the exit completes the cave with a time bonus; amoeba
  *      boxed in turns to gems; magic walls turn boulders to gems; the clock runs out; lives run
- *      out into game over; intermission deaths are free; extra life every 500.
+ *      out into game over; intermission deaths are free; extra life every 500; pace scales game time.
  *   4. Voxel characters: the face builder emits only air-facing faces; the creature roster has
  *      unique ids, every species builds, none appears early, and each is met soon after its debut.
  *   5. GPU tiers on real devices' renderer strings, and the governor.
@@ -244,6 +244,14 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     assert.equal(g.phase, "dead");
     run(none, Math.ceil(2.4 / TICK));
     assert.ok(g.lives === 3 && g.n === 1, "intermission death is free and moves on");
+}
+{
+    // Pace scales game time: at 0.75, one real second runs six ticks, not eight.
+    const g = new Game(0);
+    g.load(0, parseCave(["WWWWW", "WP..W", "WWWWW"]));
+    g.pace = 0.75;
+    for (let i = 0; i < 20; i++) g.update(0.05, none);
+    assert.equal(g.ticks, 6, "pace slows the ticks");
 }
 {
     // Extra life every 500 points.

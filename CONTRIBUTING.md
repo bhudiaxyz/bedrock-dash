@@ -55,7 +55,7 @@ The flood fill treats boulders as passable (they can be pushed or dropped), so a
 
 ## 6. Rules
 
-`Game.tick` runs at 8 Hz (`TICK`), scanning cells top row first, left to right. A cell moved into is marked scanned so nothing moves twice.
+`Game.tick` runs at 8 Hz (`TICK`) of game time; `Game.pace` scales game time against real time (touch play uses `TOUCH_PACE` = 0.75 in main.ts, so 6 cells a second; rocks, creatures and the clock slow with it, so a cave allows the same moves), scanning cells top row first, left to right. A cell moved into is marked scanned so nothing moves twice.
 
 - **Boulder / gem:** falls into space (and is then falling). A falling one landing on the digger or a creature explodes it. Onto an awake magic wall it drops through converted (boulder ⇄ gem) if the cell below is clear, else vanishes. The wall wakes on first contact, stays active `magicTime` seconds, then is dead. Otherwise it lands (thud / clink). Resting or falling on a round object (boulder, gem, brick), it rolls left, then right, if both the side cell and the one below it are clear.
 - **Hunter:** explodes (into space) next to the digger or amoeba. Otherwise it turns left if that's open, else goes ahead, else turns right in place. **Gem bug:** the mirror image, and it explodes into gems.
@@ -78,7 +78,7 @@ The flood fill treats boulders as passable (they can be pushed or dropped), so a
 - **Splash:** a dirt field of pixel tiles, the emblem, the raster-striped Silkscreen title, and a ten-gem loader lit by the real boot steps. The emblem is pixel-art SVG until the JS runs, then `render/emblem.ts` replaces it with a small voxel turntable built from the game's models: a boulder teetering (and every five seconds rolling off and back) on a voxel dirt seam, dust falling, and a spinning, glowing gem with sparkles. It keeps the SVG without WebGL, draws one still frame under reduced motion, and doesn't render during play. Once ready, the splash becomes the main menu over a live attract cave, dimmed by a scrim so the menu stays the focus. Every surface is a bevelled tile (light top-left, dark bottom-right), the same bevel the in-game tiles are painted with.
 - **HUD:** a one-line strip across the top, after the original: gems needed, gem value, collected, time, score, best, lives. The screen flashes once when the exit opens.
 - **Save:** `bd-save` in localStorage `{ best, reached, seenHelp }`, merged over defaults. Keep it backward-compatible. Mute is `bd-muted`.
-- **Input:** keys by `KeyboardEvent.code`; a four-way nipplejs joypad (dominant axis past a dead zone) plus a hold-to-grab button; gamepads. A tap shorter than a tick still moves once (`TAP_MS`, consumed by the next tick).
+- **Input:** keys by `KeyboardEvent.code`; a four-way nipplejs joypad (dominant axis past a dead zone) plus a hold-to-grab button; gamepads. A tap shorter than a tick still moves once (`TAP_MS`, consumed by the next tick). Touch runs the game at `TOUCH_PACE`, since a joypad steers less precisely than keys.
 - **Audio:** a WebAudio synth, one sound per game event, and an original 8-bar E-minor tune with an oom-pah bass. Its tempo rises as the clock falls below 30%; the last ten seconds tick.
 
 ## 9. Quality tiers
@@ -87,6 +87,6 @@ The flood fill treats boulders as passable (they can be pushed or dropped), so a
 
 ## 10. Checks and tooling
 
-- `npm run check` (`scripts/check.ts`): generated-cave invariants for caves 1–200 and mechanic debuts; the difficulty curve; rules on small ASCII labs (`parseCave`) covering the inbox (hatching, and being blown up), falling, crushing, rolling, digging, pushing, snap (and the pickup time the view's cheer reads), hunters, gem bugs, the quota and exit, amoeba, magic wall, timeout, game over, intermissions and extra lives; voxel face culling; the creature roster (unique ids, every species builds, none early, each met within ten caves of its debut); GPU tiers and the governor. New rules or generator changes get an assert here.
+- `npm run check` (`scripts/check.ts`): generated-cave invariants for caves 1–200 and mechanic debuts; the difficulty curve; rules on small ASCII labs (`parseCave`) covering the inbox (hatching, and being blown up), falling, crushing, rolling, digging, pushing, snap (and the pickup time the view's cheer reads), hunters, gem bugs, the quota and exit, amoeba, magic wall, timeout, game over, intermissions and extra lives, and pace; voxel face culling; the creature roster (unique ids, every species builds, none early, each met within ten caves of its debut); GPU tiers and the governor. New rules or generator changes get an assert here.
 - `python scripts/smoke.py` against `npm run preview`: boots desktop, portrait and landscape phones, starts a run, moves, presses the touch grab button, and pauses.
 - `npm run format`: Prettier.

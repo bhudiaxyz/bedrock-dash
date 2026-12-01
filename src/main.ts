@@ -57,6 +57,11 @@ import { T } from "./world/caves";
 
 const IDLE = { up: false, down: false, left: false, right: false, snap: false };
 const ATTRACT_SECONDS = 10;
+/**
+ * Touch play runs at this pace (game time per real second): a joypad steers less precisely than
+ * keys, so the digger's 8 cells a second becomes 6. Rocks, creatures and the clock slow with it.
+ */
+const TOUCH_PACE = 0.75;
 /** Caves the attract mode shows (no intermissions). */
 const ATTRACT = [0, 1, 2, 3, 5, 6, 7, 8, 10, 11];
 const PAD_DIRS: Record<string, [number, number]> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
@@ -188,6 +193,7 @@ function startRun(n: number) {
     unlock();
     startN = n;
     game = new Game(n);
+    game.pace = isTouch ? TOUCH_PACE : 1;
     game.onEvent = onEvent;
     shownN = -1;
     paused = false;

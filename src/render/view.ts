@@ -397,7 +397,7 @@ export class View {
                         this.effects.burst(x - g.face * 0.25, y - 0.45, this.col, 3, 1.2, 3);
                     }
                     const moving = dx[i] !== 0 || dy[i] !== 0;
-                    if (moving) this.diggerDist += dt / TICK;
+                    if (moving) this.diggerDist += (dt * g.pace) / TICK;
                     const mode: Mode =
                         g.act === "push"
                             ? "push"
