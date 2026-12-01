@@ -13,8 +13,11 @@
  *     (capped at 1.5 s), then show the main menu. step()
  *     lights the splash's gem pips, names the stage, and yields two frames so it paints.
  *   - showMenu() / startRun(n): switch between the splash menu and a run. Continue starts at the
- *     deepest cave reached; Cave select lists every one reached so far.
- *   - onEvent(e, c, r): Game events → sfx, sparks at the cell, HUD messages, saves, game over.
+ *     deepest cave reached; Cave select lists every one reached so far, with stars and bests;
+ *     Difficulty cycles Easy / Normal / Hard (saved, and applied to the next run).
+ *   - onEvent(e, c, r, strength): Game events → sfx, effects at the cell (crumbling dirt, landing
+ *     impacts, blasts), HUD messages, saves (per-cave results), game over. When the exit opens the
+ *     run is held for EXIT_SHOW_MS while the camera shows it.
  *   - frame(): rAF loop — update the run (unless paused) or the attract game, drive the HUD and
  *     the music tempo (from the clock), and view.sync().
  *   - Commands: Esc / Start pause, M mute, R restart (paused), arrows / d-pad in menus.
@@ -28,11 +31,21 @@
  * CONTRIBUTING.md "3. Architecture" and "8. UI, menus and progress".
  */
 import "./styles.css";
-import { AMOEBA_MAX, Game, type GameEvent } from "./core/game";
+import { AMOEBA_MAX, Game, type GameEvent, type Skill } from "./core/game";
 import { applyUiColors, COLORS, themeFor } from "./core/palette";
-import { markHelpSeen, record, save } from "./core/save";
+import { markHelpSeen, record, recordCave, save, setSkill } from "./core/save";
 import { isMuted, setMusicIntensity, sfx, toggleMute, unlock } from "./fx/audio";
-import { clearInput, consumeTap, HELP, isTouch, pollPads, readInput, setPadHandler, setupInput } from "./player/input";
+import {
+    clearInput,
+    consumeTap,
+    HELP,
+    isTouch,
+    overview,
+    pollPads,
+    readInput,
+    setPadHandler,
+    setupInput,
+} from "./player/input";
 import { detectTier, Governor, TIER_SETTINGS, type TierSettings } from "./render/tier";
 import { voxelEmblem } from "./render/emblem";
 import { animatePreviews } from "./render/preview";
@@ -54,6 +67,7 @@ import {
     wireHowTo,
 } from "./ui/menu";
 import { T } from "./world/caves";
+import { tipFor } from "./world/levels";
 
 const IDLE = { up: false, down: false, left: false, right: false, snap: false };
 const ATTRACT_SECONDS = 10;
@@ -62,6 +76,11 @@ const ATTRACT_SECONDS = 10;
  * keys, so the digger's 8 cells a second becomes 6. Rocks, creatures and the clock slow with it.
  */
 const TOUCH_PACE = 0.75;
+/** Real milliseconds the game holds still while the camera shows the newly opened exit. */
+const EXIT_SHOW_MS = 1400;
+const SKILL_ORDER: Skill[] = ["easy", "normal", "hard"];
+const SKILL_NAME: Record<Skill, string> = { easy: "Easy", normal: "Normal", hard: "Hard" };
+const stars = (n: number) => "★".repeat(n) + "☆".repeat(3 - n);
 /** Caves the attract mode shows (no intermissions). */
 const ATTRACT = [0, 1, 2, 3, 5, 6, 7, 8, 10, 11];
 const PAD_DIRS: Record<string, [number, number]> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
@@ -84,6 +103,8 @@ let paused = false;
 let startN = 0;
 let shownN = -1;
 let lastSecond = -1;
+/** performance.now() until which the run is held (the exit reveal). */
+let holdUntil = 0;
 let last = performance.now();
 
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!;
@@ -154,6 +175,10 @@ function showMenu() {
             : []),
         { label: "New game", action: () => (save.seenHelp ? startRun(0) : howTo(() => startRun(0))) },
         { label: "Cave select", disabled: save.reached === 0, action: caveSelect },
+        {
+            label: `Difficulty: ${SKILL_NAME[save.skill]}`,
+            action: () => (setSkill(SKILL_ORDER[(SKILL_ORDER.indexOf(save.skill) + 1) % 3]), showMenu()),
+        },
         { label: "How to play", action: () => howTo() },
         { label: isMuted() ? "Sound: off" : "Sound: on", action: () => (toggleMute(), showMenu()) },
     ]);
@@ -162,7 +187,7 @@ function showMenu() {
 function caveSelect() {
     showSheet({
         title: "Cave select",
-        body: caveSelectBody(save.reached, (n) => (closeSheet(), startRun(n))),
+        body: caveSelectBody(save.reached, save.caves, (n) => (closeSheet(), startRun(n))),
         actions: [{ label: "Back", kbd: "Esc", action: closeSheet }],
     });
 }
@@ -192,10 +217,11 @@ function bindings() {
 function startRun(n: number) {
     unlock();
     startN = n;
-    game = new Game(n);
+    game = new Game(n, { skill: save.skill });
     game.pace = isTouch ? TOUCH_PACE : 1;
     game.onEvent = onEvent;
     shownN = -1;
+    holdUntil = 0;
     paused = false;
     clearInput();
     $("#boot").classList.remove("ready");
@@ -213,7 +239,7 @@ function flash() {
     el.classList.add("on");
 }
 
-function onEvent(e: GameEvent, c: number, r: number) {
+function onEvent(e: GameEvent, c: number, r: number, strength = 0) {
     const g = game!;
     sfx[e]?.();
     const gem = themeFor(g.n).gem;
@@ -225,13 +251,17 @@ function onEvent(e: GameEvent, c: number, r: number) {
         view.burst(c, r, COLORS.exit, 60, 6);
         flash();
         message("The exit is open!");
+        // Hold the run and show where the exit is, then come back.
+        holdUntil = performance.now() + EXIT_SHOW_MS;
+        view.showExit(EXIT_SHOW_MS / 1000);
     }
-    if (e === "dig") view.burst(c, r, COLORS.dust, 4, 1.6, 2);
-    if (e === "thud") view.burst(c, r + 0.4, COLORS.dust, 6, 1.4, 2);
+    if (e === "dig") view.crumble(c, r);
+    if (e === "thud" || e === "clink") view.impact(c, r, strength, e === "clink");
     if (e === "boom") {
         const isGem = g.cells[r * g.w + c] === T.BOOM_GEM;
         view.burst(c, r, isGem ? COLORS.boomGem : COLORS.boom, 70, 7);
         view.halo(c, r, isGem ? COLORS.boomGem : COLORS.boom);
+        view.blast(c, r, isGem);
     }
     if (e === "die") navigator.vibrate?.(140);
     if (e === "timeout") message("Out of time!");
@@ -240,7 +270,13 @@ function onEvent(e: GameEvent, c: number, r: number) {
         message(g.amoebaCount >= AMOEBA_MAX ? "The amoeba hardened into boulders" : "The amoeba turned to gems!");
     if (e === "extra")
         message(g.cave.intermission && g.phase === "complete" ? "Bonus cleared: extra life!" : "Extra life!");
-    if (e === "complete") record(g.score, g.n + 1);
+    if (e === "complete") {
+        record(g.score, g.n + 1);
+        if (g.result) {
+            const best = recordCave(g.n, g.result);
+            message(`Cave clear! ${stars(g.result.stars)}${best ? "  New best" : ""}`, 2600);
+        }
+    }
     if (e === "over") {
         record(g.score, g.n);
         showPause("over");
@@ -308,7 +344,7 @@ function frame(now: number) {
     if (game) {
         if (!paused) {
             const ticks = game.ticks;
-            game.update(dt, readInput());
+            if (now >= holdUntil) game.update(dt, readInput());
             if (game.ticks !== ticks) consumeTap();
         } else pollPads();
         if (game.n !== shownN) {
@@ -322,10 +358,11 @@ function frame(now: number) {
                 cells.includes(T.AMOEBA) && "amoeba",
                 cells.includes(T.MAGIC) && "a magic wall",
             ].filter(Boolean);
+            const tip = tipFor(game.n);
             showIntro(
                 game.n,
                 c.name,
-                `Find ${c.need} gems in ${c.time} seconds.${feats.length ? ` Watch for ${list(feats as string[])}.` : ""}`
+                `Find ${game.need} gems in ${Math.round(game.time)} seconds.${feats.length ? ` Watch for ${list(feats as string[])}.` : ""}${tip ? ` ${tip}` : ""}`
             );
             record(game.score, game.n);
         }
@@ -341,7 +378,8 @@ function frame(now: number) {
         attract.update(dt, IDLE);
         if (attract.clock > ATTRACT_SECONDS) attract = new Game(ATTRACT[++attractK % ATTRACT.length], { demo: true });
     }
-    view.sync(game ?? attract, game && paused ? 0 : dt);
+    view.overview = !!game && !paused && overview();
+    view.sync(game ?? attract, game && (paused || now < holdUntil) ? 0 : dt);
 }
 
 const list = (a: string[]) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`);

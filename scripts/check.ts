@@ -6,7 +6,7 @@
  *   Node's native TypeScript support with scripts/ts-resolve.mjs for extensionless imports.
  *
  * Operations
- *   1. Generated caves 1-200: right size, steel border, one inbox and one exit, the exit
+ *   1. Caves 1-200 (six authored, the rest generated): every one finished by the solver bot; right size, steel border, one inbox and one exit, the exit
  *      reachable, the quota under the reachable gems, no creature near the start, intermissions
  *      every fifth cave, the same cave from the same number, and each mechanic not before its cave.
  *   2. The difficulty curve never eases, saturates at cave 50 and steps up each band.
@@ -15,7 +15,8 @@
  *      hug the left wall and explode next to the digger; gem bugs explode into nine gems;
  *      the quota opens the exit and the exit completes the cave with a time bonus; amoeba
  *      boxed in turns to gems; magic walls turn boulders to gems; the clock runs out; lives run
- *      out into game over; intermission deaths are free; extra life every 500; pace scales game time.
+ *      out into game over; intermission deaths are free; extra life every 500; pace scales game time; landings report the drop; difficulty settings and
+ *      stars.
  *   4. Voxel characters: the face builder emits only air-facing faces; the creature roster has
  *      unique ids, every species builds, none appears early, and each is met soon after its debut.
  *   5. GPU tiers on real devices' renderer strings, and the governor.
@@ -26,8 +27,10 @@
  * See also: core/game.ts, world/caves.ts; CONTRIBUTING.md "10. Checks and tooling".
  */
 import assert from "node:assert/strict";
-import { caveFor, generate, MINI, parseCave, reachable, SIZE, START_SAFE, T } from "../src/world/caves";
-import { Game, TICK, type GameEvent, type Input } from "../src/core/game";
+import { caveName, generate, MINI, parseCave, reachable, SIZE, START_SAFE, T } from "../src/world/caves";
+import { AUTHORED, caveFor } from "../src/world/levels";
+import { solve } from "../src/world/solver";
+import { Game, SKILLS, SOLVE_MARGIN, TICK, type GameEvent, type Input } from "../src/core/game";
 import { difficulty, isIntermission, MAX_DIFFICULTY_AT, MECHANICS, type Difficulty } from "../src/core/difficulty";
 import { CREATURES, creatureFor, voxelFaces } from "../src/render/characters";
 import { classifyGpu, Governor, type Tier } from "../src/render/tier";
@@ -39,7 +42,7 @@ const go = (k: keyof Input, snap = false): Input => ({ ...none, [k]: true, snap 
 {
     const t0 = performance.now();
     for (let n = 0; n < 200; n++) {
-        const cv = generate(n);
+        const cv = caveFor(n);
         const { w, h, cells } = cv;
         const size = isIntermission(n) ? MINI : SIZE;
         assert.equal(cv.intermission, isIntermission(n));
@@ -59,9 +62,13 @@ const go = (k: keyof Input, snap = false): Input => ({ ...none, [k]: true, snap 
             assert.ok(d >= START_SAFE, `cave ${n + 1}: a creature starts next to the inbox`);
         }
         assert.ok(cv.time > 0 && cv.need > 0 && cv.name.length > 0);
+        assert.equal(cv.name, caveName(n), "cave select's name matches the cave");
+        // Proven finishable: authored caves here, generated ones by world/levels.ts as they're made.
+        const proof = n < AUTHORED.length ? solve(cv).ok : cv.solved !== undefined;
+        assert.ok(proof, `cave ${n + 1}: the solver couldn't finish it`);
     }
-    assert.deepEqual(generate(7).cells, caveFor(7).cells, "the same cave every time");
-    const has = (n: number, t: number) => generate(n).cells.includes(t);
+    assert.deepEqual(generate(7).cells, generate(7).cells, "the same cave every time");
+    const has = (n: number, t: number) => caveFor(n).cells.includes(t);
     for (let n = 0; n < MECHANICS.hunters; n++) assert.ok(!has(n, T.HUNTER), "no hunters before their cave");
     for (let n = 0; n < MECHANICS.gembugs; n++) assert.ok(!has(n, T.GEMBUG), "no gem bugs before their cave");
     for (let n = 0; n < MECHANICS.amoeba; n++) assert.ok(!has(n, T.AMOEBA), "no amoeba before its cave");
@@ -244,6 +251,37 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     assert.equal(g.phase, "dead");
     run(none, Math.ceil(2.4 / TICK));
     assert.ok(g.lives === 3 && g.n === 1, "intermission death is free and moves on");
+}
+{
+    // A landing reports how far the rock fell.
+    const g = new Game(0);
+    g.load(0, parseCave(["WWWWW", "W o W", "W   W", "W   W", "W   W", "W.P.W", "WWWWW"]));
+    const s = g.cave.start;
+    g.cells[s.r * g.w + s.c] = T.PLAYER;
+    g.alive = true;
+    g.cells[4 * g.w + 2] = T.DIRT; // something to land on, a cell above the digger
+    const thuds: number[] = [];
+    g.onEvent = (e, _c, _r, k) => e === "thud" && thuds.push(k ?? 0);
+    for (let i = 0; i < 6; i++) g.tick(none);
+    assert.deepEqual(thuds, [2], "a two-cell drop lands with strength 2");
+}
+{
+    // Difficulty: Easy asks for fewer gems and gives more lives; Hard's clock never goes under
+    // what the solver needed (with margin); a cleared cave scores stars.
+    const cv = caveFor(10);
+    const easy = new Game(10, { skill: "easy" }),
+        hard = new Game(10, { skill: "hard" }),
+        normal = new Game(10);
+    assert.ok(easy.need < normal.need && easy.lives === SKILLS.easy.lives, "Easy: smaller quota, more lives");
+    assert.ok(
+        hard.time < normal.time && hard.time >= (cv.solved ?? 0) * SOLVE_MARGIN,
+        "Hard: less time, never too little"
+    );
+    const { g, run } = lab(["WWWWWWWWWWW", "WPdddddddXW", "WWWWWWWWWWW"], { need: 1 });
+    run(go("right"), 9);
+    assert.equal(g.phase, "complete");
+    assert.deepEqual(g.result?.stars, 3, "fast and with five spare gems: three stars");
+    assert.ok((g.result?.points ?? 0) > 0);
 }
 {
     // Pace scales game time: at 0.75, one real second runs six ticks, not eight.

@@ -23,6 +23,9 @@
  *     it is pushing, which quivers, with boot dust; a gem pickup (game.gotAt) cues its cheer.
  *   - warmup(): compileAsync over the whole scene plus one composer render, at boot.
  *   - burst(c, r, color, n) / halo(c, r, color): sparks and the voxel pickup halo at a cell.
+ *   - crumble / impact / blast: dug dirt breaking into voxel chunks; a rock landing (grit, dust
+ *     and a camera shake scaled by the drop); an explosion's wreckage and a bigger shake.
+ *   - showExit(seconds) / overview: swing the camera to the exit; hold the whole-cave view.
  *   - degrade(): one quality step down, for the Governor (render/tier.ts).
  *
  * Highlights
@@ -30,6 +33,11 @@
  *   - Glowing things (gems, explosions, lenses, lanterns, the open exit) use toneMapped: false
  *     with HDR colours, so they alone cross the bloom threshold.
  *   - Boulders roll as they move: their spin is derived from their position, so it needs no state.
+ *   - Camera: follows the digger; the whole cave while the inbox flashes and while an overview
+ *     is held; the exit while it's shown. It runs on real time, so it moves while main.ts holds
+ *     the run. The back wall slides against it (parallax).
+ *   - Earth: dirt darkens away from tunnels (depthField), tunnel faces get broken-soil rims, the
+ *     lantern flickers, creatures leave trails and amoeba bubbles.
  *
  * See also: core/game.ts, core/palette.ts, render/paint.ts, render/models.ts; CONTRIBUTING.md "7. Rendering".
  */
@@ -48,7 +56,15 @@ import { Effects } from "../fx/effects";
 import type { TierSettings } from "./tier";
 import { backdropTextures, caveTiles, DIRT_VARIANTS, dirtTextures, seedOf } from "./paint";
 import { BOULDER_VARIANTS, boulderGeometries, GEM_GLOW, gemGeometries, glowTexture } from "./models";
-import { creatureModel, diggerModel, type Character, type CreatureKind, type Mode } from "./characters";
+import {
+    creatureModel,
+    diggerModel,
+    voxelGeometry,
+    type Box,
+    type Character,
+    type CreatureKind,
+    type Mode,
+} from "./characters";
 
 const DEPTH = 1;
 const FOV = 32;
@@ -72,6 +88,17 @@ const STRIDE = 3.1;
 /** Pushing: how far the digger leans into the boulder's cell, and how side-on it turns (1 = the usual 3/4 view). */
 const PUSH_LEAN = 0.14,
     PUSH_TURN = 0.4;
+/** Camera shake: world units per cell a boulder fell (gems half), the cap, and an explosion's. */
+const SHAKE_PER_DROP = 0.025,
+    SHAKE_MAX = 0.14,
+    SHAKE_BLAST = 0.3;
+/** Dirt this many cells from a tunnel is drawn darkest (DEEP_DIM); the tunnel's own walls full bright. */
+const DEEP = 4,
+    DEEP_DIM = 0.28;
+/** Back-wall parallax: how far (in texture widths) the wall slides against the camera. */
+const PARALLAX = 0.1;
+/** Seconds between creature trail motes. */
+const TRAIL_EVERY = 0.09;
 /** Ticks of idling before the digger starts tapping its foot. */
 const TAP_AFTER = 40;
 
@@ -115,6 +142,7 @@ export class View {
     private pushDust = 0;
     private camAt = new THREE.Vector2();
     private camDist = 20;
+    private wholeDist = 20;
     private m4 = new THREE.Matrix4();
     private q = new THREE.Quaternion();
     private e = new THREE.Euler();
@@ -123,6 +151,19 @@ export class View {
     private col = new THREE.Color();
     /** Instances laid this frame, per mesh (reused, so the frame loop doesn't allocate). */
     private counts = new Map<THREE.InstancedMesh, number>();
+    /** Whole-cave view requested (main.ts: Tab, pad Y, the touch map button). */
+    overview = false;
+    /** performance.now() until which the camera shows the exit (main.ts holds the run meanwhile). */
+    private exitUntil = 0;
+    private realLast = performance.now();
+    private zoom = 20;
+    private shake = 0;
+    private trailT = 0;
+    private theme = themeFor(0);
+    private backMaps: THREE.Texture[] = [];
+    private rims!: THREE.InstancedMesh;
+    /** Distance (cells) from each dirt cell to the nearest open cell, for the tunnel shading. */
+    private deep = new Uint8Array(0);
     private used: Record<CreatureKind, number> = { hunter: 0, gembug: 0 };
     /** Layers posed every frame, and the still ones re-laid only after a tick or a reload. */
     private movers: THREE.InstancedMesh[] = [];
@@ -219,6 +260,7 @@ export class View {
         const cv = this.built;
         const whole = cv ? Math.max((cv.h + 1.5) / 2 / tan, (cv.w + 1) / 2 / (tan * aspect)) : want;
         this.camDist = Math.min(want, whole);
+        this.wholeDist = whole;
     }
 
     degrade(): boolean {
@@ -264,6 +306,45 @@ export class View {
         this.effects.halo(this.wx(c), this.wy(r), hdr(color, 2.4));
     }
 
+    /** Swing the camera to the exit for `seconds` (real time). */
+    showExit(seconds: number) {
+        this.exitUntil = performance.now() + seconds * 1000;
+    }
+
+    /** Dug dirt crumbling into voxel chunks. */
+    crumble(c: number, r: number) {
+        this.effects.debris(this.wx(c), this.wy(r), this.col.setHex(this.theme.dirt), 7, 2.2, 0.13);
+    }
+
+    /** A rock landing: dust and grit, and a camera shake that grows with the drop. */
+    impact(c: number, r: number, drop: number, gem: boolean) {
+        if (drop < 1) return;
+        const k = gem ? 0.5 : 1;
+        this.shake = Math.min(SHAKE_MAX, this.shake + drop * SHAKE_PER_DROP * k);
+        const x = this.wx(c),
+            y = this.wy(r) - 0.45;
+        this.effects.burst(x, y, this.col.setHex(COLORS.dust).multiplyScalar(2.2), 3 + drop * 2, 1.2 + drop * 0.3, 2);
+        this.effects.debris(
+            x,
+            y + 0.1,
+            this.col.setHex(gem ? this.theme.gem : 0x8a8478),
+            Math.min(8, drop * 2),
+            1.5,
+            0.08,
+            y
+        );
+    }
+
+    /** An explosion's wreckage: chunks of what was there (dirt, rock, and the creature's fire or gems). */
+    blast(c: number, r: number, gem: boolean) {
+        this.shake = Math.max(this.shake, SHAKE_BLAST);
+        const x = this.wx(c),
+            y = this.wy(r);
+        this.effects.debris(x, y, this.col.setHex(this.theme.dirt), 14, 6, 0.16, y - 1.5);
+        this.effects.debris(x, y, this.col.setHex(0x8a8478), 8, 5, 0.14, y - 1.5);
+        this.effects.debris(x, y, hdr(gem ? COLORS.boomGem : COLORS.boom, 2), 10, 7, 0.1, y - 1.5);
+    }
+
     sync(g: Game, dt: number) {
         if (g.cave !== this.built) this.build(g);
         const t = g.clock;
@@ -285,6 +366,8 @@ export class View {
         used.hunter = used.gembug = 0;
         let digger = false;
         // The boulder the digger is heaving at (it quivers until it gives).
+        if (still) this.depthField(g);
+        const emit = (this.trailT += dt) > TRAIL_EVERY;
         const pushing = g.act === "push" && g.alive;
         const strained = pushing ? g.pr * w + g.pc + g.face : -1;
         for (let i = 0; i < cells.length; i++) {
@@ -302,6 +385,8 @@ export class View {
                 case T.DIRT:
                     if (!still) break;
                     this.m4.makeTranslation(x, y, 0);
+                    // Dirt darkens with depth from the nearest tunnel, so dug-out areas read as lit.
+                    const dim = tile === T.DIRT ? 1 - (DEEP_DIM * (Math.min(DEEP, this.deep[i]) - 1)) / (DEEP - 1) : 1;
                     put(
                         tile === T.STEEL
                             ? this.steel
@@ -311,8 +396,9 @@ export class View {
                                 ? this.magic
                                 : this.dirt[Math.floor(h * DIRT_VARIANTS)],
                         this.m4,
-                        this.col.setScalar(0.88 + 0.24 * hash(r, c))
+                        this.col.setScalar((0.88 + 0.24 * hash(r, c)) * dim)
                     );
+                    if (tile === T.DIRT && this.deep[i] === 1) this.rim(g, i, c, r, h);
                     break;
                 case T.BOULDER: {
                     const v = (aux[i] >> 2) % BOULDER_VARIANTS;
@@ -351,6 +437,15 @@ export class View {
                     );
                     this.m4.setPosition(x, y, 0);
                     put(this.amoeba, this.m4, this.col.setScalar(0.85 + 0.2 * Math.sin(t * 2 + h * 6)));
+                    if (emit && !REDUCED_MOTION && Math.random() < 0.06)
+                        this.effects.burst(
+                            x,
+                            y + 0.3,
+                            this.col.setHex(this.theme.amoeba).multiplyScalar(1.4),
+                            1,
+                            0.3,
+                            -0.6
+                        );
                     break;
                 }
                 case T.BOOM:
@@ -377,6 +472,16 @@ export class View {
                     p.group.rotation.z += ((d === 0 ? 0.35 : d === 2 ? -0.35 : 0) * p.face - p.group.rotation.z) * turn;
                     p.dist += dt * 1.6;
                     p.pose({ dt, t, phase: p.dist * STRIDE, mode: "walk" });
+                    // Trails: hunters shed rising embers, gem bugs a twinkle of their gems.
+                    if (emit && !REDUCED_MOTION)
+                        this.effects.burst(
+                            x - p.face * 0.3,
+                            y + 0.05,
+                            this.col.setHex(tile === T.HUNTER ? 0xffb040 : this.theme.gem).multiplyScalar(1.6),
+                            1,
+                            0.4,
+                            tile === T.HUNTER ? -0.8 : 0.3
+                        );
                     break;
                 }
                 case T.PLAYER: {
@@ -419,8 +524,11 @@ export class View {
         for (const kind of ["hunter", "gembug"] as const)
             this.pools[kind].forEach((p, k) => (p.group.visible = k < used[kind]));
         this.digger.group.visible = digger;
-        this.lamp.intensity += ((digger ? 4 : 0) - this.lamp.intensity) * Math.min(1, dt * 6);
+        // The lantern: warm, with a candle flicker (steady under reduced motion).
+        const flicker = REDUCED_MOTION ? 1 : 0.9 + 0.06 * Math.sin(t * 17) + 0.04 * Math.sin(t * 41);
+        this.lamp.intensity += ((digger ? 5 * flicker : 0) - this.lamp.intensity) * Math.min(1, dt * 6);
 
+        if (emit) this.trailT = 0;
         const flush = (mesh: THREE.InstancedMesh) => {
             mesh.count = counts.get(mesh) ?? 0;
             mesh.instanceMatrix.needsUpdate = true;
@@ -443,22 +551,36 @@ export class View {
             g.magic === "active" ? 0.6 + 0.5 * Math.abs(Math.sin(t * 6)) : g.magic === "dormant" ? 0.18 : 0;
         if (g.magic === "active") this.magicMat.emissiveMap!.offset.y = (t * 0.5) % 1;
 
-        this.moveCamera(g, dt);
+        // The camera runs on real time, so it can show the exit while main.ts holds the run.
+        const now = performance.now();
+        const real = Math.min(0.1, (now - this.realLast) / 1000);
+        this.realLast = now;
+        this.moveCamera(g, real, now);
         this.effects.update(dt);
         if (!this.lost) this.composer.render();
     }
 
-    /** Follow the digger (or the inbox before it hatches; the attract demo drifts across the cave). */
-    private moveCamera(g: Game, dt: number) {
+    /**
+     * Follow the digger; the attract demo drifts across the cave. Pulled back to the whole cave
+     * while the inbox flashes (a look before you play) and while an overview is held; swung to
+     * the exit while it is being shown. Shakes after landings and explosions.
+     */
+    private moveCamera(g: Game, dt: number, now: number) {
         const cv = g.cave;
         let tx = this.wx(g.pc),
             ty = this.wy(g.pr);
         if (g.demo) {
             tx = this.wx(cv.w / 2 + Math.sin(g.clock * 0.25) * cv.w * 0.35);
             ty = this.wy(cv.h / 2 + Math.sin(g.clock * 0.17) * cv.h * 0.25);
+        } else if (now < this.exitUntil) {
+            tx = this.wx(cv.exit.c);
+            ty = this.wy(cv.exit.r);
         }
+        const reveal = !g.demo && g.phase === "play" && !g.alive && g.cells[cv.start.r * cv.w + cv.start.c] === T.INBOX;
+        const wantDist = reveal || this.overview ? this.wholeDist : this.camDist;
+        this.zoom += (wantDist - this.zoom) * (REDUCED_MOTION ? 1 : 1 - Math.exp(-dt * 4));
         const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
-        const halfH = this.camDist * tan,
+        const halfH = this.zoom * tan,
             halfW = halfH * this.camera.aspect;
         const clamp = (v: number, half: number, size: number) =>
             half * 2 >= size + 1 ? size / 2 : Math.min(size + 0.5 - half, Math.max(half - 0.5, v));
@@ -468,10 +590,68 @@ export class View {
         this.camAt.x += (tx - this.camAt.x) * k;
         this.camAt.y += (ty - this.camAt.y) * k;
         // A little above, looking slightly down: the tops of the blocks show (the 2.5D look).
-        this.camera.position.set(this.camAt.x, this.camAt.y + this.camDist * 0.07, this.camDist);
-        this.camera.lookAt(this.camAt.x, this.camAt.y, 0);
+        const sx = REDUCED_MOTION ? 0 : (Math.random() - 0.5) * this.shake,
+            sy = REDUCED_MOTION ? 0 : (Math.random() - 0.5) * this.shake;
+        this.shake *= Math.exp(-dt * 9);
+        this.camera.position.set(this.camAt.x + sx, this.camAt.y + sy + this.zoom * 0.07, this.zoom);
+        this.camera.lookAt(this.camAt.x + sx, this.camAt.y + sy, 0);
+        // Parallax: the back wall slides a little against the camera, so it reads as further away.
+        const ox = (0.5 - this.camAt.x / cv.w) * PARALLAX,
+            oy = (this.camAt.y / cv.h - 0.5) * PARALLAX;
+        for (const m of this.backMaps) m.offset.set(PARALLAX / 2 + ox, PARALLAX / 2 + oy);
         this.key.position.set(this.camAt.x - 8, this.camAt.y + 14, 22);
         this.key.target.position.set(this.camAt.x, this.camAt.y, 0);
+    }
+
+    /**
+     * Distance from each dirt cell to the nearest open cell (anything not dirt, steel, brick or
+     * magic wall), by breadth-first search; 1 for the tunnel's own walls, capped at DEEP.
+     */
+    private depthField(g: Game) {
+        const { w, cells } = g;
+        const d = this.deep;
+        const q: number[] = [];
+        for (let i = 0; i < cells.length; i++) {
+            const t = cells[i];
+            const solid = t === T.DIRT || t === T.STEEL || t === T.BRICK || t === T.MAGIC;
+            d[i] = solid ? DEEP : 0;
+            if (!solid) q.push(i);
+        }
+        for (let k = 0; k < q.length; k++) {
+            const i = q[k];
+            if (d[i] >= DEEP - 1) continue;
+            for (const j of [i - 1, i + 1, i - w, i + w])
+                if (j >= 0 && j < cells.length && cells[j] === T.DIRT && d[j] > d[i] + 1) {
+                    d[j] = d[i] + 1;
+                    q.push(j);
+                }
+        }
+    }
+
+    /** Lay a broken-soil rim on each face of dirt cell i that opens onto a tunnel. */
+    private rim(g: Game, i: number, c: number, r: number, h: number) {
+        const { w, cells } = g;
+        // [neighbour offset, rotation]: the rim geometry sits on a cell's top face; turn it to each side.
+        const sides: [number, number][] = [
+            [-w, 0],
+            [w, Math.PI],
+            [-1, Math.PI / 2],
+            [1, -Math.PI / 2],
+        ];
+        for (const [o, rot] of sides) {
+            const t = cells[i + o];
+            if (t !== T.SPACE && t !== T.PLAYER && t !== T.HUNTER && t !== T.GEMBUG) continue;
+            // Instanced meshes can't mirror (the faces would turn inside out), so vary by a nudge.
+            this.e.set(0, 0, rot);
+            this.m4.compose(
+                this.v3.set(this.wx(c) + (h - 0.5) * 0.06, this.wy(r), 0),
+                this.q.setFromEuler(this.e),
+                this.s3.setScalar(1)
+            );
+            const k = this.counts.get(this.rims) ?? 0;
+            this.rims.setMatrixAt(k, this.m4);
+            this.counts.set(this.rims, k + 1);
+        }
     }
 
     private creature(kind: CreatureKind, k: number) {
@@ -501,7 +681,7 @@ export class View {
         this.level.clear();
         for (const t of this.caveTex) t.dispose();
         this.pools = { hunter: [], gembug: [] };
-        const th = themeFor(cv.n);
+        const th = (this.theme = themeFor(cv.n));
         const seed = (seedOf(cv.name) ^ cv.n) >>> 0;
         const back = backdropTextures(th, seed);
         const tiles = caveTiles(th, seed);
@@ -537,6 +717,9 @@ export class View {
             })
         );
         wall.position.set(cv.w / 2, cv.h / 2, -DEPTH / 2 - 0.02);
+        // Show a little less than the whole painted wall, so parallax can slide it without an edge.
+        this.backMaps = [back.map, back.glow];
+        for (const m of this.backMaps) m.repeat.set(1 - PARALLAX, 1 - PARALLAX);
         this.level.add(shadows(wall, false));
 
         const cube = new RoundedBoxGeometry(1, 1, DEPTH, 2, 0.06);
@@ -555,6 +738,11 @@ export class View {
         // Dirt is plain-edged and a touch shallower than walls, so the diggable stuff reads apart.
         const dirtGeo = new THREE.BoxGeometry(1, 1, DEPTH * 0.92);
         this.dirt = dirt.map((map) => layer(dirtGeo, std({ map, bumpMap: map, bumpScale: 1.5, roughness: 1 })));
+        // Broken soil along every dirt face that opens onto a tunnel (up to four per cell).
+        this.rims = layer(rimGeometry(), std({ vertexColors: true, roughness: 1 }), size * 4, false);
+        const soil = new THREE.Color(th.dirt).multiplyScalar(0.75);
+        for (let k = 0; k < size * 4; k++) this.rims.setColorAt(k, soil);
+        this.deep = new Uint8Array(size);
         this.amoeba = layer(
             new RoundedBoxGeometry(0.98, 0.98, DEPTH * 0.95, 2, 0.18),
             std({ map: tiles.amoeba, emissive: th.amoeba, emissiveIntensity: 0.3, roughness: 0.3 })
@@ -595,7 +783,7 @@ export class View {
             false
         );
         this.movers = [...this.boulders, ...this.gems, this.gemGlow, this.amoeba, this.booms];
-        this.stills = [this.steel, this.brick, this.magic, ...this.dirt];
+        this.stills = [this.steel, this.brick, this.magic, ...this.dirt, this.rims];
         const block = (map: THREE.Texture, emissive: number, at: { c: number; r: number }) => {
             const m = new THREE.Mesh(cube.clone(), std({ map, emissive, emissiveIntensity: 0, metalness: 0.4 }));
             m.position.set(this.wx(at.c), this.wy(at.r), 0);
@@ -615,7 +803,35 @@ export class View {
         this.frame();
         // Start the camera on its target, not gliding in from the last cave.
         this.camAt.set(this.wx(g.demo ? cv.w / 2 : g.pc), this.wy(g.demo ? cv.h / 2 : g.pr));
+        this.zoom = g.demo ? this.camDist : this.wholeDist;
+        this.shake = 0;
     }
+}
+
+/**
+ * A broken-soil rim: a jagged row of voxels along a cell's top face, a voxel or two proud of it
+ * and through the dirt's depth, darker at the bottom. view.rim() turns it to face any side.
+ */
+function rimGeometry() {
+    const r = rng(5150);
+    const boxes: Box[] = [];
+    for (let x = 0; x < 8; x++) {
+        const up = r() < 0.35 ? 2 : r() < 0.75 ? 1 : 0;
+        for (let z = -3; z < 4; z++) {
+            const lift = up + (r() < 0.2 ? 1 : 0) - (r() < 0.2 ? 1 : 0);
+            for (let y = 0; y < Math.max(0, lift); y++)
+                boxes.push([
+                    x,
+                    y,
+                    z,
+                    1,
+                    1,
+                    1,
+                    new THREE.Color(0xffffff).multiplyScalar(0.7 + r() * 0.3 - y * 0.1).getHex(),
+                ]);
+        }
+    }
+    return voxelGeometry(boxes, [4, -4, 0]);
 }
 
 function hash(x: number, y: number) {

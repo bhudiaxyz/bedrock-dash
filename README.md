@@ -8,13 +8,16 @@ The game is a homage to _Boulder Dash_ (Peter Liepa and Chris Gray, First Star S
 
 ## Highlights
 
-- **Endless generated caves.** Every cave is built from a seed: a random fill of dirt, boulders and gems, brick runs, creature tunnels, amoeba pockets and magic walls. A flood fill makes sure the exit and enough gems are always reachable. Cave 7 is the same cave on every device.
+- **Six hand-built opening caves, then endless generated ones.** The first caves each teach one idea: digging, fireflies, pushing boulders and crushing a gem bug, boxing in the amoeba, a bonus round, the magic wall. After that every cave is built from a seed: a random fill of dirt, boulders and gems, brick runs, creature tunnels, amoeba pockets and magic walls. Cave 7 is the same cave on every device.
+- **Every cave can be finished.** Before you see a cave, a bot plays it through with the real rules. If it can't reach the exit, the cave is regenerated (or, if it nearly made it, the gem quota is lowered to what it managed). Clocks leave you at least twice the time the bot needed.
+- **Plan before you dig.** Each cave opens zoomed out while the start box flashes, so you can see the whole layout. Hold Tab (Y on a gamepad, ▦ on touch) at any time for the same view. When the exit opens, the camera swings over to show you where it is.
+- **Difficulty and stars.** Choose Easy (a smaller quota, more time, five lives), Normal or Hard (a tighter clock) from the menu. Every cleared cave earns one to three stars: one for clearing it, one for finishing with at least 30% of the clock left, one for five gems over the quota. Cave select shows your stars and best score for each.
 - **The classic rules.** Boulders and gems fall and roll. A falling one crushes, a resting one doesn't. You push boulders sideways into gaps, and grab or dig the cell next to you without stepping in. Hunters hug the left-hand wall and gem bugs the right. Amoeba spreads until it's boxed in (gems) or grows too big (boulders). Magic walls turn falling boulders into gems for a while.
 - **A gentle start.** Hunters arrive in cave 2, gem bugs in cave 3, amoeba in cave 4 and magic walls in cave 6. Difficulty steps up every five caves, from Topsoil to Bedrock at cave 50.
 - **Bonus intermissions.** Every fifth cave is a small bonus round: dying there costs nothing, and finishing it earns a life.
-- **Voxel everything.** Cobble and all ten creatures are rigged voxel models that walk, waddle, scuttle, flutter, dart and sting, with new species turning up as you go deeper (the last at cave 41). Cobble heaves at boulders, hacks through dirt with the pick, taps a foot when kept waiting, and hops with a grin at every gem. The cut gems tumble slowly and glow, and boulders roll as they move. Every cave paints its own surfaces in colours from the 8-bit palette: a mix of three of ten dirt styles (loam, pebbly, clay, gravel, rooty, sandy, mossy, crystalline, shale, cracked), one of three brick bonds and three steel plates, its own back wall and gem colour. Even the title screen's emblem is voxels: a boulder teetering over a spinning gem.
+- **Voxel everything.** Cobble and all ten creatures are rigged voxel models that walk, waddle, scuttle, flutter, dart and sting, with new species turning up as you go deeper (the last at cave 41). Cobble heaves at boulders, hacks through dirt with the pick, taps a foot when kept waiting, and hops with a grin at every gem. Dug dirt crumbles into voxel chunks and leaves broken edges; boulders roll as they move and land with a jolt that grows with the drop; explosions throw wreckage. The cut gems tumble slowly and glow, fireflies leave embers, the amoeba bubbles, and Cobble's lantern flickers in the tunnels while undug earth sits in shadow. Every cave paints its own surfaces in colours from the 8-bit palette: a mix of three of ten dirt styles (loam, pebbly, clay, gravel, rooty, sandy, mossy, crystalline, shale, cracked), one of three brick bonds and three steel plates, its own back wall and gem colour. Even the title screen's emblem is voxels: a boulder teetering over a spinning gem.
 - **Synthesised sound and music.** Every effect and an original chiptune are generated live with WebAudio, and the tune speeds up as the clock runs down. There are no audio files.
-- **Desktop, tablet and phone.** Keyboard, touch joypad or gamepad, in either orientation. On touch screens the joypad and grab button get their own strip or side gutters, so your thumbs never cover the cave, and the game runs at a slightly gentler pace to suit a thumb on the joypad. Rendering quality adapts to the device (override with `?tier=high|mobile-high|mid|low`).
+- **Desktop, tablet and phone.** Keyboard, touch joypad or gamepad, in either orientation. On touch screens the joypad and grab button get their own strip or side gutters, so your thumbs never cover the cave, and the game runs at a slightly gentler pace to suit a thumb on the joypad. A flick of the joypad moves exactly one cell; hold it to walk. Rendering quality adapts to the device (override with `?tier=high|mobile-high|mid|low`).
 
 ## Controls
 
@@ -22,6 +25,7 @@ The game is a homage to _Boulder Dash_ (Peter Liepa and Chris Gray, First Star S
 | -------------- | ------------------------------- | --------------- | ----------------------- |
 | Move and dig   | Arrows · W A S D                | Joypad          | Left stick · d-pad      |
 | Grab in place  | Hold Space or Shift + direction | Hold ◆ + joypad | Hold A or X + direction |
+| See whole cave | Hold Tab                        | ▦ (tap again)   | Hold Y                  |
 | Pause / resume | Esc                             | ❚❚              | Start                   |
 | Sound on / off | M                               | Pause menu      | Pause menu              |
 | Restart cave   | R (while paused)                | Pause menu      | Pause menu              |
@@ -40,4 +44,4 @@ Setup, architecture and all technical detail are in [CONTRIBUTING.md](CONTRIBUTI
 
 ## License
 
-Released under the [MIT License](LICENSE). _Boulder Dash_ is a trademark of its owners; this is an independent, non-commercial homage.
+Released under the [MIT License](LICENSE). _Boulder Dash_ is a trademark of its owners; this is an independent, non-commercial homage. All levels, names, characters, art, sound and music are original and generated in code.

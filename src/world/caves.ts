@@ -7,7 +7,8 @@
  *
  * Operations
  *   - T: the tile codes. Cells are one byte each in a Uint8Array, row-major.
- *   - generate(n) / caveFor(n): cave n (0-based), cached. The generator, in order:
+ *   - generateAttempt(n, attempt) / generate(n): one seeded attempt at cave n (world/levels.ts
+ *     picks the first the solver can finish; generate takes the first that passes step 5). In order:
  *       1. a steel border, then a seeded random fill of dirt, boulders, gems and pockets of space;
  *       2. brick wall runs, then creature pockets: hunters patrol a tunnel of space, gem bugs
  *          do too, with boulders lined up above them (drop one to cash the bug in);
@@ -66,6 +67,8 @@ export interface Cave {
     /** Seconds a magic wall stays active once something falls into it. */
     magicTime: number;
     intermission: boolean;
+    /** Game seconds the solver needed to finish it (generated caves; floors the clock). */
+    solved?: number;
     /** Seeds Game's randomness (boulder pushes, amoeba growth). */
     seed: number;
 }
@@ -131,13 +134,6 @@ export function caveName(n: number) {
     return `${ADJ[Math.floor(r() * ADJ.length)]} ${NOUN[Math.floor(r() * NOUN.length)]}`;
 }
 
-const cache = new Map<number, Cave>();
-export function caveFor(n: number) {
-    let cv = cache.get(n);
-    if (!cv) cache.set(n, (cv = generate(n)));
-    return cv;
-}
-
 /** Cells a digger could reach from the start: anything but steel, brick and magic wall. */
 export function reachable(cv: Pick<Cave, "w" | "h" | "cells" | "start">) {
     const { w, cells } = cv;
@@ -156,14 +152,16 @@ export function reachable(cv: Pick<Cave, "w" | "h" | "cells" | "start">) {
     return seen;
 }
 
+/** The first generator attempt for cave n that passes the reachability rules (unproven by the solver). */
 export function generate(n: number): Cave {
     for (let attempt = 0; ; attempt++) {
-        const cv = attemptCave(n, attempt);
+        const cv = generateAttempt(n, attempt);
         if (cv) return cv;
     }
 }
 
-function attemptCave(n: number, attempt: number): Cave | null {
+/** One seeded attempt at cave n, or null when too few gems are reachable. */
+export function generateAttempt(n: number, attempt: number): Cave | null {
     const inter = isIntermission(n);
     const d = difficulty(n);
     const { w, h } = inter ? MINI : SIZE;

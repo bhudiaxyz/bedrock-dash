@@ -13,7 +13,8 @@ Instructions for coding agents working in this repository. Explicit user instruc
     - `python scripts/smoke.py`: Playwright browser smoke test; needs `npm run preview` running.
     - `npm run format`: Prettier (run it on the files you touch only).
 - `src/core/` and `src/world/` are pure (no DOM, no three.js, no `enum` or constructor parameter properties: Node strips types) so they run headless in `scripts/check.ts`. `src/render/` reads game state and never writes it.
-- Caves are generated from their number (`world/caves.ts`); the same number must always give the same cave. Labs for checks use `parseCave` ASCII.
+- Caves come from `world/levels.ts` `caveFor(n)`: six authored ASCII caves, then generated ones (`world/caves.ts`), each proven finishable by the solver bot (`world/solver.ts`). The same number must always give the same cave. `npm run check` asserts every cave 1-200 is solved, so a rule or generator change that breaks the bot shows up there. Labs for checks use `parseCave` ASCII.
+- Keep the menu and Cave select cheap: they use `caveName(n)` and `isIntermission(n)`, never `caveFor`, which generates and solves.
 - Rendering quality is tiered (`render/tier.ts`); test with `?tier=high|mobile-high|mid|low`. The touch layout comes from `pointer: coarse` CSS in `src/styles.css`.
 - Keep the `bd-save` localStorage format backward-compatible (`core/save.ts`).
 - All caves, names, characters, art, sound and music are original. Don't copy layouts, names or assets from existing games.

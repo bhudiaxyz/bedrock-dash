@@ -13,6 +13,8 @@
  *   - readInput(): the direction most recently pressed and still held (keys), else the stick,
  *     else a gamepad (left stick or d-pad); snap from Space / Shift, the grab button, or pad A / X.
  *     A tap shorter than a game tick still counts once (TAP_MS), so quick taps never get lost.
+ *     The joypad steps once per flick and only walks when held past STICK_REPEAT_MS.
+ *   - overview(): the whole-cave view is wanted (Tab or pad Y held, the touch ▦ button on).
  *   - pollPads(): edge-detected pad buttons (and the stick as a d-pad) for menus and pause.
  *   - consumeTap(): main.ts calls it once a tick has run, so one tap is one step.
  *   - clearInput(): releases everything (window blur, pause).
@@ -49,12 +51,23 @@ export const KEYS: Record<string, Dir | "snap"> = {
 let keys: Dir[] = [];
 let snapKey = false;
 let stick: Dir | null = null;
+/** When the stick last changed direction: holding repeats only after STICK_REPEAT_MS. */
+let stickAt = 0;
+/** Overview (whole-cave view): Tab held, pad Y held, or the touch map button toggled. */
+let overviewKey = false,
+    overviewPad = false,
+    overviewTouch = false;
 /** Fingers holding the grab button (pointerId). */
 const grabs = new Set<number>();
 /** Joystick dead zone, as a fraction of the stick's throw. */
 const STICK_DEAD = 0.35;
 /** A direction tapped and released within a tick still moves once. */
 const TAP_MS = 140;
+/**
+ * A flick of the joypad moves exactly one cell (the tap buffer); only a hold this long starts
+ * the digger walking, so a thumb can't overshoot into a creature.
+ */
+const STICK_REPEAT_MS = 220;
 let tap: Dir | null = null;
 let tapAt = -Infinity;
 
@@ -62,11 +75,13 @@ const KEY_HELP = [
     ["← ↑ → ↓ · W A S D", "Move and dig"],
     ["Space · Shift + direction", "Grab or dig without moving"],
     ["Esc", "Pause"],
+    ["Tab (hold)", "See the whole cave"],
     ["M", "Sound on / off"],
 ];
 const TOUCH_HELP = [
-    ["Joypad", "Move and dig"],
+    ["Joypad", "Move and dig (flick for one step)"],
     ["◆ + joypad", "Grab or dig without moving"],
+    ["▦", "See the whole cave (tap again to return)"],
     ["❚❚", "Pause"],
 ];
 export const HELP = isTouch ? TOUCH_HELP : KEY_HELP;
@@ -87,6 +102,11 @@ function syncButtons() {
 
 export function setupInput() {
     addEventListener("keydown", (e) => {
+        if (e.code === "Tab" && document.body.classList.contains("playing")) {
+            e.preventDefault();
+            overviewKey = true;
+            return;
+        }
         const k = KEYS[e.code];
         if (!k || (e.target instanceof HTMLButtonElement && !document.body.classList.contains("playing"))) return;
         e.preventDefault();
@@ -95,6 +115,7 @@ export function setupInput() {
         if (!e.repeat) press(k);
     });
     addEventListener("keyup", (e) => {
+        if (e.code === "Tab") overviewKey = false;
         const k = KEYS[e.code];
         if (k === "snap") snapKey = false;
         else if (k) keys = keys.filter((d) => d !== k);
@@ -103,6 +124,12 @@ export function setupInput() {
         e.preventDefault();
         grabs.add((e as PointerEvent).pointerId);
         syncButtons();
+    });
+    const map = document.querySelector<HTMLElement>("#t-map")!;
+    map.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        overviewTouch = !overviewTouch;
+        map.classList.toggle("on", overviewTouch);
     });
     const end = (e: PointerEvent) => grabs.delete(e.pointerId) && syncButtons();
     addEventListener("pointerup", end);
@@ -137,7 +164,7 @@ function setupStick(zone: HTMLElement) {
                       : y > 0
                         ? "up"
                         : "down";
-            if (d && d !== stick) press(d);
+            if (d && d !== stick) (press(d), (stickAt = performance.now()));
             stick = d;
         });
         pad.on("end", () => (stick = null));
@@ -150,6 +177,8 @@ export function clearInput() {
     grabs.clear();
     stick = null;
     tap = null;
+    overviewKey = overviewPad = overviewTouch = false;
+    document.querySelector("#t-map")?.classList.remove("on");
     syncButtons();
 }
 
@@ -183,6 +212,7 @@ export function pollPads(): { dir: Dir | null; snap: boolean } {
         if (edge(0)) onPadButton("select");
         if (edge(1)) onPadButton("back");
         snap ||= !!b[0] || !!b[2];
+        overviewPad = !!b[3];
         padPrev.set(pad.index, b);
     }
     return { dir, snap };
@@ -191,7 +221,8 @@ export function pollPads(): { dir: Dir | null; snap: boolean } {
 export function readInput(): Input {
     const pad = pollPads();
     const now = performance.now();
-    const dir = keys[keys.length - 1] ?? stick ?? pad.dir ?? (now - tapAt < TAP_MS ? tap : null);
+    const held = stick && now - stickAt >= STICK_REPEAT_MS ? stick : null;
+    const dir = keys[keys.length - 1] ?? held ?? pad.dir ?? (now - tapAt < TAP_MS ? tap : null);
     const out: Input = {
         up: false,
         down: false,
@@ -202,6 +233,9 @@ export function readInput(): Input {
     if (dir) out[dir] = true;
     return out;
 }
+
+/** Whether the player is asking to see the whole cave. */
+export const overview = () => overviewKey || overviewPad || overviewTouch;
 
 /** The game consumed a tick: a buffered tap has been used. */
 export function consumeTap() {

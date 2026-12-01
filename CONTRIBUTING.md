@@ -24,26 +24,29 @@ Node 22.18+ runs `scripts/check.ts` natively; `scripts/ts-resolve.mjs` lets it l
 ```text
 src/
   core/    game (rules), difficulty, palette, save, random      — pure, no DOM / three.js
-  world/   caves (tiles, generator, names, ASCII parser)         — pure
+  world/   caves (tiles, generator, names, ASCII parser), levels (authored caves, caveFor),
+           solver (a bot that proves caves finishable)               — pure
   render/  view, characters (voxel rigs), models (boulders, gems, Help props),
            paint (procedural textures), preview (Help turntables), emblem (splash), tier
-  fx/      audio (WebAudio synth + tune), effects (sparks, halos, motes)
+  fx/      audio (WebAudio synth + tune), effects (sparks, halos, motes, voxel debris)
   ui/      hud, menu
   player/  input (keyboard, nipplejs joypad, gamepads)
   main.ts  composition root
 ```
 
-`render/` reads game state and never writes it. Structure, tiering, effects, menus, input and audio follow the sibling projects Mayhem Miner and Thrust Force; the rules, generator, cast, textures, look and UI theme are Bedrock Dash's own.
+`render/` reads game state and never writes it. `core/game.ts` imports `caveFor` from `world/levels.ts`, which imports the solver, which imports `Game`: a module cycle that is safe because none of them runs anything at import time. Structure, tiering, effects, menus, input and audio follow the sibling projects Mayhem Miner and Thrust Force; the rules, generator, cast, textures, look and UI theme are Bedrock Dash's own.
 
 ## 4. Tiles
 
-One byte per cell (`world/caves.ts` `T`): space, dirt, brick, steel, boulder, gem, magic wall, amoeba, exit, hunter, gem bug, player, explosion, gem explosion, inbox. `Game.aux` carries per-cell state that travels with the object: a creature's direction (0 up, 1 right, 2 down, 3 left), a boulder or gem's fall bit (bit 0) and look variant (bits 2–4), or an explosion / inbox stage.
+One byte per cell (`world/caves.ts` `T`): space, dirt, brick, steel, boulder, gem, magic wall, amoeba, exit, hunter, gem bug, player, explosion, gem explosion, inbox. `Game.aux` carries per-cell state that travels with the object: a creature's direction (0 up, 1 right, 2 down, 3 left), a boulder or gem's fall bit (bit 0), look variant (bits 2–4) and cells fallen so far (bits 5–7, capped at 7, reported with the landing so the view can scale the impact), or an explosion / inbox stage.
 
 ## 5. Generation and difficulty
 
 `difficulty(n)` gives every knob for cave n. Bands of five caves (`BAND`), progress `t = (band + 0.25·within) / 9.25`, saturating at cave 50. The fill odds, wall runs, creature counts, quota share and clock all follow `t`. Mechanics debut one at a time (`MECHANICS`): hunters in cave 2, gem bugs in cave 3, amoeba in cave 4 and magic walls in cave 6, each guaranteed in its debut cave. Every fifth cave is a 20 × 12 intermission.
 
-The generator (`generate(n)`), seeded by `n * 7919 + 1337 + attempt * 104729`:
+Caves 1–6 are authored (`world/levels.ts` `AUTHORED`, ASCII in `parseCave`'s legend), each with a quota, clock and a tip for the intro card: dig and collect; fireflies circling brick; pushing boulders, with an optional gem bug to crush; boxing in the amoeba; a bonus intermission; a magic wall. From cave 7 on, `caveFor(n)` takes generator attempts until the solver finishes one.
+
+The generator (`generateAttempt(n, attempt)`), seeded by `n * 7919 + 1337 + attempt * 104729`:
 
 1. A steel border, then a random fill of dirt, boulders, gems and space.
 2. Brick runs, then creature tunnels (a run of space with the creature in it). Gem bug tunnels get boulders lined up above them.
@@ -51,7 +54,7 @@ The generator (`generate(n)`), seeded by `n * 7919 + 1337 + attempt * 104729`:
 4. The inbox on the left quarter, the exit on the right quarter, a dirt apron round the inbox (and no boulder directly above it), and no creature or amoeba within `START_SAFE` cells.
 5. A flood fill from the inbox through anything but steel, brick and magic wall. An unreachable exit gets a dirt tunnel carved to it. The quota is the band's share of the reachable gems, and a cave with fewer than quota + 3 reachable gems is reseeded.
 
-The flood fill treats boulders as passable (they can be pushed or dropped), so a cave is fair by construction rather than proven solvable. The checks assert the invariants above for caves 1–200.
+The flood fill treats boulders as passable (they can be pushed or dropped), so it only proves reachability in principle. **The solver** (`world/solver.ts`) then plays the attempt with the real rules and seed: each tick it searches breadth-first from the digger to the nearest gem (the open exit once the quota is met) through safe cells (not under a falling rock or one about to drop, not within two cells of a creature, never stepping down from under a resting rock) and takes the first step, pushing boulders where there's room. If it finishes, the cave is used and `solved` records its time, which floors the clock (`SOLVE_MARGIN` × on Hard). If it falls short but collected at least `MIN_NEED` gems, the quota is trimmed to what it managed and re-proven; otherwise the next attempt is tried. About half of first attempts are rejected; across caves 7–200 the bot never needed more than about half the clock. The checks assert every cave 1–200 is finished by the solver.
 
 ## 6. Rules
 
@@ -63,12 +66,16 @@ The flood fill treats boulders as passable (they can be pushed or dropped), so a
 - **Explosion:** 3 × 3; steel and the exit survive. It lasts `BOOM_TICKS`, then becomes space or gems. Catching the digger, or the inbox before it hatches (which would otherwise leave a cave with no digger and a stopped clock), costs a life.
 - **Digger:** one direction per tick (the most recent key wins). It moves into space or dirt, collects gems, and pushes a resting boulder sideways into space with odds 1 / `PUSH_ODDS` per tick. With snap held it digs or grabs the neighbouring cell without moving. Into the open exit completes the cave. The clock runs out → it explodes.
 - **Score:** `gemValue` per gem up to the quota, `bonusValue` after. The clock pays `TIME_POINTS` per second at the exit. Extra life every 500. Intermissions: death is free and moves on; finishing earns a life.
+- **Difficulty** (`SKILLS`, `Game` option `skill`): Easy asks for 75% of the quota, gives 1.3× the clock and five lives; Normal is as built; Hard gives 0.75× the clock, never under `SOLVE_MARGIN` × the solver's time. `Game.need` is the quota after the setting.
+- **Result:** on completion `Game.result` holds the cave's points (earned there, with the time bonus) and stars: one for clearing, one for at least `STAR_TIME` of the clock left, one for `STAR_GEMS` gems over the quota.
 
 ## 7. Rendering
 
 - **View:** one `InstancedMesh` per look. Steel, brick, magic wall and the four dirt variants are re-laid only when the game ticks or reloads (a restart resets the tick count, so the cell array's identity is checked too); the frame loop allocates nothing. Boulders, gems, glow halos, amoeba and explosions are posed every frame, interpolated by `game.alpha` and each cell's `dx / dy`.
 - **Boulders and gems:** boulders are seeded voxel spheres (four variants); their roll angle derives from x, so they spin as they move with no extra state. Gems are flat-shaded cuts (brilliant and octahedron) with HDR colour (`toneMapped: false`), a per-instance flicker and glint, and an additive halo; bloom does the rest.
-- **Camera:** shows about 12.5 rows on landscape and 11 columns on portrait, never more than the whole cave. It eases after the digger, clamped to the cave, from slightly above so the block tops show.
+- **Camera:** shows about 12.5 rows on landscape and 11 columns on portrait, never more than the whole cave. It eases after the digger, clamped to the cave, from slightly above so the block tops show. It zooms out to the whole cave while the inbox flashes (a look before you play) and while an overview is held (`View.overview`), and swings to the exit for `EXIT_SHOW_MS` when it opens (main.ts holds the run meanwhile; the camera runs on real time so it can move). Rock landings shake it in proportion to the drop (`SHAKE_PER_DROP`, gems half), explosions more (`SHAKE_BLAST`).
+- **Earth:** dirt darkens with distance from the nearest tunnel (`depthField`, down to `DEEP_DIM` at `DEEP` cells), and every dirt face that opens onto a tunnel gets a jagged broken-soil rim (one instanced voxel strip, turned to each side; no mirroring, since instanced meshes can't flip face winding). Digging crumbles the cell into voxel chunks (`Effects.debris`); landings throw grit and dust; explosions throw chunks of dirt, rock and fire (or gems).
+- **Atmosphere:** the lantern light flickers; hunters shed rising embers and gem bugs a twinkle of their gem colour (`TRAIL_EVERY`); amoeba cells bubble; the back wall slides against the camera (`PARALLAX`) so it reads as further away.
 - **Characters:** `voxelFaces` emits only air-facing faces, each voxel brightness-jittered. Parts hang from joints, and poses ease by dt. Cobble (hooded leather cap with ear flaps, brass goggles, quilted teal coat, chunky boots, big mitts, pickaxe and lantern; about 18 voxels tall, drawn at `DIGGER_SCALE`) is deliberately unlike the sibling projects' overalled heroes. Poses: idle, tap (kept waiting), walk (a waddle), climb (pick swings overhead), push (a crouched heave; the view also turns Cobble side-on, leans it into the boulder's cell, makes the boulder quiver and kicks up boot dust) and snap. On every gem (`Game.gotAt`) Cobble hops with mitts and pick thrown up and grins for `GRIN` seconds. Creatures (`CREATURES`, first cave in brackets): hunters firefly (2), hornet (11), scorpion (21), cave spider (31), centipede (41); gem bugs butterfly (3), jewel beetle (13), ladybird (16), luna moth (23), dragonfly (33). `creatureFor(kind, n)` picks one species per kind per cave, newest first and rotating with n, so each newcomer is met soon after its debut; the cave paints it in its own seeded colour. Creatures are one cell long (the centipede has four segments to fit).
 - **Textures** (`paint.ts`): 16 × 16 nearest-filtered canvases per cave: dirt in ten styles (`DIRT_STYLES`: loam, pebbly, clay, gravel, rooty, sandy, mossy, crystalline, shale, cracked), with two of the four variants in the theme's style and two in seeded second and third styles; brick in three bonds (`BRICK_STYLES`: running, ashlar, cobbles); steel in three plates (`STEEL_STYLES`: riveted, tread, banded) sharing one bevelled rim; rune-grooved magic wall with a glow map; amoeba. The back wall's rock and feature painters come from Mayhem Miner.
 - **Palette** (`palette.ts`): twelve base themes from the 8-bit home-computer palette, each with a dirt, brick and steel style; from cave 13 on, hue and lightness are shifted and the three styles re-picked per cave.
@@ -77,8 +84,9 @@ The flood fill treats boulders as passable (they can be pushed or dropped), so a
 
 - **Splash:** a dirt field of pixel tiles, the emblem, the raster-striped Silkscreen title, and a ten-gem loader lit by the real boot steps. The emblem is pixel-art SVG until the JS runs, then `render/emblem.ts` replaces it with a small voxel turntable built from the game's models: a boulder teetering (and every five seconds rolling off and back) on a voxel dirt seam, dust falling, and a spinning, glowing gem with sparkles. It keeps the SVG without WebGL, draws one still frame under reduced motion, and doesn't render during play. Once ready, the splash becomes the main menu over a live attract cave, dimmed by a scrim so the menu stays the focus. Every surface is a bevelled tile (light top-left, dark bottom-right), the same bevel the in-game tiles are painted with.
 - **HUD:** a one-line strip across the top, after the original: gems needed, gem value, collected, time, score, best, lives. The screen flashes once when the exit opens.
-- **Save:** `bd-save` in localStorage `{ best, reached, seenHelp }`, merged over defaults. Keep it backward-compatible. Mute is `bd-muted`.
-- **Input:** keys by `KeyboardEvent.code`; a four-way nipplejs joypad (dominant axis past a dead zone) plus a hold-to-grab button; gamepads. A tap shorter than a tick still moves once (`TAP_MS`, consumed by the next tick). Touch runs the game at `TOUCH_PACE`, since a joypad steers less precisely than keys.
+- **Save:** `bd-save` in localStorage `{ best, reached, seenHelp, skill, caves }`, merged over defaults (older saves load fine). `caves` maps a cave index to its best `{ points, stars }`; Cave select shows them. Keep it backward-compatible. Mute is `bd-muted`.
+- **Menu:** Continue, New game, Cave select (stars and best per cave; names come from `caveName`, so listing never generates or solves caves), Difficulty (cycles Easy / Normal / Hard), How to play, Sound. The intro card adds the authored caves' tips; a cleared cave shows its stars.
+- **Input:** keys by `KeyboardEvent.code`; a four-way nipplejs joypad (dominant axis past a dead zone) plus a hold-to-grab button; gamepads. A tap shorter than a tick still moves once (`TAP_MS`, consumed by the next tick). Touch runs the game at `TOUCH_PACE`, since a joypad steers less precisely than keys, and a flick of the joypad is one step: holding only walks after `STICK_REPEAT_MS`. Overview: Tab held, pad Y held, or the touch ▦ button toggled (`overview()`).
 - **Audio:** a WebAudio synth, one sound per game event, and an original 8-bar E-minor tune with an oom-pah bass. Its tempo rises as the clock falls below 30%; the last ten seconds tick.
 
 ## 9. Quality tiers
@@ -87,6 +95,6 @@ The flood fill treats boulders as passable (they can be pushed or dropped), so a
 
 ## 10. Checks and tooling
 
-- `npm run check` (`scripts/check.ts`): generated-cave invariants for caves 1–200 and mechanic debuts; the difficulty curve; rules on small ASCII labs (`parseCave`) covering the inbox (hatching, and being blown up), falling, crushing, rolling, digging, pushing, snap (and the pickup time the view's cheer reads), hunters, gem bugs, the quota and exit, amoeba, magic wall, timeout, game over, intermissions and extra lives, and pace; voxel face culling; the creature roster (unique ids, every species builds, none early, each met within ten caves of its debut); GPU tiers and the governor. New rules or generator changes get an assert here.
+- `npm run check` (`scripts/check.ts`): cave invariants for caves 1–200 (six authored, the rest generated), every one finished by the solver, and mechanic debuts; the difficulty curve; rules on small ASCII labs (`parseCave`) covering the inbox (hatching, and being blown up), falling, crushing, rolling, digging, pushing, snap (and the pickup time the view's cheer reads), hunters, gem bugs, the quota and exit, amoeba, magic wall, timeout, game over, intermissions and extra lives, pace, landing strength, difficulty settings and stars; voxel face culling; the creature roster (unique ids, every species builds, none early, each met within ten caves of its debut); GPU tiers and the governor. New rules or generator changes get an assert here.
 - `python scripts/smoke.py` against `npm run preview`: boots desktop, portrait and landscape phones, starts a run, moves, presses the touch grab button, and pauses.
 - `npm run format`: Prettier.

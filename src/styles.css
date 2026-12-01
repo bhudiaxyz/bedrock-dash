@@ -236,6 +236,14 @@ kbd {
         right: calc(16px + env(safe-area-inset-right));
         bottom: calc(16px + var(--safe-b) + var(--btn) * 0.3);
     }
+    #t-map {
+        right: calc(60px + env(safe-area-inset-right));
+        top: calc(var(--hud) + 8px);
+        bottom: auto !important;
+        width: 44px !important;
+        font-size: 18px !important;
+        color: var(--ink) !important;
+    }
     #t-pause {
         right: calc(8px + env(safe-area-inset-right));
         top: calc(var(--hud) + 8px);
@@ -698,6 +706,20 @@ dl.bindings dd {
     font: 15px var(--pixel);
     color: var(--accent);
     margin-right: 8px;
+}
+.cave-grid button {
+    flex-wrap: wrap;
+}
+.cg-stars {
+    flex-basis: 100%;
+    font-style: normal;
+    color: var(--accent);
+    letter-spacing: 1px;
+}
+.cg-stars small {
+    margin-left: 8px;
+    color: var(--dim);
+    letter-spacing: 0;
 }
 .cave-grid button.bonus b {
     color: var(--gem);

@@ -6,8 +6,9 @@
  *   DOM, no three.js, so it runs headless in scripts/check.ts. Rendering reads it, never writes.
  *
  * Operations
- *   - new Game(n, { demo }): starts at cave n (0-based). Demo games (the title screen's attract
- *     mode) run the cave with no digger and no clock.
+ *   - new Game(n, { demo, skill, cave }): starts at cave n (0-based; `cave` overrides it, for the
+ *     solver). Demo games (the title screen's attract mode) run the cave with no digger and no
+ *     clock. `skill` (SKILLS) sets the quota share (`need`), the clock and starting lives.
  *   - update(dt, input): accumulates real time × pace and runs fixed ticks (TICK, 8 Hz at pace 1:
  *     one cell a tick).
  *   - tick: one scan of every cell, top row to bottom, left to right (the classic order). A cell
@@ -27,10 +28,11 @@
  *       digger         moves, digs dirt, collects gems, pushes a boulder sideways into space
  *                      (one try in PUSH_ODDS a tick), and with snap held grabs or digs the cell
  *                      next to it without moving. Into the open exit completes the cave.
- *   - phases: play → dead (explodes; 2 s, then a restart or game over) / complete (the clock is
- *     paid out as score, then the next cave) / over.
+ *   - phases: play → dead (explodes; 2 s, then a restart or game over) / complete (`result` holds
+ *     the cave's points and 1-3 stars; the clock is paid out as score, then the next cave) / over.
  *   - dx / dy: where each cell's contents moved from this tick, so the view can interpolate.
- *   - onEvent(e, c, r): one callback for sounds and effects, with the cell it happened in.
+ *   - onEvent(e, c, r, strength): one callback for sounds and effects, with the cell it happened
+ *     in; landings (thud / clink) carry how many cells the rock fell.
  *
  * Usage
  *   main.ts: game.update(dt, readInput()); view.sync(game) every frame.
@@ -43,7 +45,8 @@
  * See also: world/caves.ts (generation, tiles), render/view.ts; CONTRIBUTING.md "6. Rules".
  */
 import { rng } from "./random";
-import { caveFor, T, type Cave } from "../world/caves";
+import { T, type Cave } from "../world/caves";
+import { caveFor } from "../world/levels";
 
 export type GameEvent =
     | "born"
@@ -87,8 +90,33 @@ export const EXTRA_LIFE = 500;
 export const START_LIVES = 3;
 export const DEAD_PAUSE = 2.2;
 export const TIME_POINTS = 2;
-/** Boulder / gem aux bit: falling. Bits 2-4 are a look variant that travels with the object. */
+/**
+ * Boulder / gem aux bits: bit 0 falling; bits 2-4 a look variant that travels with the object;
+ * bits 5-7 cells fallen so far (capped at 7), reported with the landing so impacts can scale.
+ */
 export const FALL = 1;
+const DROP = 5;
+/** Gems over the quota for a cave's third star, and the share of the clock left for its second. */
+export const STAR_GEMS = 5,
+    STAR_TIME = 0.3;
+
+export type Skill = "easy" | "normal" | "hard";
+/**
+ * Difficulty settings: the share of the quota asked for, the clock (scaled, but on Hard never
+ * under SOLVE_MARGIN × the time the solver needed), and starting lives.
+ */
+export const SKILLS: Record<Skill, { need: number; time: number; lives: number }> = {
+    easy: { need: 0.75, time: 1.3, lives: 5 },
+    normal: { need: 1, time: 1, lives: START_LIVES },
+    hard: { need: 1, time: 0.75, lives: START_LIVES },
+};
+export const SOLVE_MARGIN = 1.25;
+
+/** A cleared cave's result: points earned there (with the time bonus) and 1-3 stars. */
+export interface CaveResult {
+    points: number;
+    stars: number;
+}
 
 /** Direction offsets, in aux order: 0 up, 1 right, 2 down, 3 left. */
 const DC = [0, 1, 0, -1],
@@ -139,14 +167,23 @@ export class Game {
      * touch play (TOUCH_PACE).
      */
     pace = 1;
-    onEvent: (e: GameEvent, c: number, r: number) => void = () => {};
+    readonly skill: Skill;
+    /** Gems the exit asks for in this cave, after the difficulty setting. */
+    need = 0;
+    /** Set when the cave is completed; main.ts records it. */
+    result: CaveResult | null = null;
+    /** `strength` is how far a rock fell (thud / clink), else 0. */
+    onEvent: (e: GameEvent, c: number, r: number, strength?: number) => void = () => {};
+    private caveStart = 0;
     private acc = 0;
     private nextExtra = EXTRA_LIFE;
     private rand: () => number = Math.random;
 
-    constructor(n = 0, opts: { demo?: boolean } = {}) {
+    constructor(n = 0, opts: { demo?: boolean; skill?: Skill; cave?: Cave } = {}) {
         this.demo = !!opts.demo;
-        this.load(n);
+        this.skill = opts.skill ?? "normal";
+        this.lives = SKILLS[this.skill].lives;
+        this.load(n, opts.cave);
     }
 
     /** 0..1 between the last tick and the next. */
@@ -154,7 +191,7 @@ export class Game {
         return this.acc / TICK;
     }
     get left() {
-        return Math.max(0, this.cave.need - this.got);
+        return Math.max(0, this.need - this.got);
     }
 
     /** Load cave n; `cv` overrides the cave itself (a restart reuses the current one). */
@@ -190,7 +227,11 @@ export class Game {
         this.magic = "dormant";
         this.magicLeft = 0;
         this.amoebaCount = 0;
-        this.time = cv.time;
+        const sk = SKILLS[this.skill];
+        this.need = Math.max(1, Math.ceil(cv.need * sk.need));
+        this.time = Math.max(Math.round(cv.time * sk.time), Math.ceil((cv.solved ?? 0) * SOLVE_MARGIN));
+        this.result = null;
+        this.caveStart = this.score;
         this.clock = 0;
         this.timer = 0;
         this.ticks = 0;
@@ -319,7 +360,8 @@ export class Game {
         const falling = aux[i] & FALL;
         if (b === T.SPACE) {
             this.move(i, below);
-            aux[below] |= FALL;
+            const d = Math.min(7, ((aux[below] >> DROP) & 7) + 1);
+            aux[below] = (aux[below] & 0x1f) | FALL | (d << DROP);
             return;
         }
         if (falling) {
@@ -345,8 +387,9 @@ export class Game {
                 aux[i] = 0;
                 return;
             }
-            aux[i] &= ~FALL;
-            this.onEvent(cells[i] === T.GEM ? "clink" : "thud", i % w, Math.floor(i / w));
+            const d = (aux[i] >> DROP) & 7;
+            aux[i] &= 0x1f & ~FALL;
+            this.onEvent(cells[i] === T.GEM ? "clink" : "thud", i % w, Math.floor(i / w), d);
             return;
         }
         if (round(b))
@@ -413,6 +456,11 @@ export class Game {
             this.phase = "complete";
             this.timer = 0.8;
             this.alive = false;
+            const full = Math.max(Math.round(this.cave.time * SKILLS[this.skill].time), 1);
+            this.result = {
+                points: this.score - this.caveStart + Math.ceil(this.time) * TIME_POINTS,
+                stars: 1 + (this.time >= full * STAR_TIME ? 1 : 0) + (this.got >= this.need + STAR_GEMS ? 1 : 0),
+            };
             if (this.cave.intermission) {
                 this.lives++;
                 this.onEvent("extra", c, r);
@@ -432,8 +480,8 @@ export class Game {
     private collect(c: number, r: number) {
         this.got++;
         this.gotAt = this.clock;
-        this.add(this.got > this.cave.need ? this.cave.bonusValue : this.cave.gemValue);
-        if (!this.exitOpen && this.got >= this.cave.need) {
+        this.add(this.got > this.need ? this.cave.bonusValue : this.cave.gemValue);
+        if (!this.exitOpen && this.got >= this.need) {
             this.exitOpen = true;
             this.onEvent("open", this.cave.exit.c, this.cave.exit.r);
         } else this.onEvent("gem", c, r);

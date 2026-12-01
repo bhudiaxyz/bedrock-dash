@@ -13,7 +13,8 @@
  *   - renderButtons(host, actions): the shared button row builder (sheets and pause).
  *   - menuNav(dx, dy) / menuSelect() / menuBack(): arrows and gamepad d-pad / stick / A / B
  *     move focus spatially through the top-most menu and press the focused control.
- *   - caveSelectBody(reached, onPick): a grid of caves 1 .. reached + 1 with names.
+ *   - caveSelectBody(reached, results, onPick): a grid of caves 1 .. reached + 1 with names, and
+ *     for cleared ones their stars and best points.
  *   - howToBody(controls) / wireHowTo(): How to play as four pages with a pager: the rules
  *     (HOWTO), the controls, "Rocks, gems & walls" and "Who's down here". The last two are
  *     carousels: one animated preview (render/preview.ts) at a time, ◀ ▶ to step through.
@@ -26,10 +27,11 @@
  *
  * See also: main.ts (flow), index.html, styles.css; CONTRIBUTING.md "10. UI, menus and progress".
  */
-import { bandName } from "../core/difficulty";
+import { bandName, isIntermission } from "../core/difficulty";
+import type { CaveResult } from "../core/game";
 import { CREATURES } from "../render/characters";
 import { OBJECTS } from "../render/models";
-import { caveFor } from "../world/caves";
+import { caveName } from "../world/caves";
 
 export interface MenuItem {
     label: string;
@@ -147,15 +149,20 @@ export function menuBack() {
     return true;
 }
 
-export function caveSelectBody(reached: number, onPick: (n: number) => void) {
+export function caveSelectBody(reached: number, results: Record<string, CaveResult>, onPick: (n: number) => void) {
     const grid = document.createElement("div");
     grid.className = "cave-grid";
     for (let n = 0; n <= reached; n++) {
         const b = document.createElement("button");
         b.type = "button";
-        const cv = caveFor(n);
-        b.innerHTML = `<b>${n + 1}</b><span>${esc(cv.name)}</span>`;
-        if (cv.intermission) b.classList.add("bonus");
+        // Names only: cave select must not generate (and solve) every cave it lists.
+        const res = results[n];
+        b.innerHTML =
+            `<b>${n + 1}</b><span>${esc(caveName(n))}</span>` +
+            (res
+                ? `<i class="cg-stars" aria-label="${res.stars} of 3 stars, best ${res.points}">${"★".repeat(res.stars)}${"☆".repeat(3 - res.stars)}<small>${res.points}</small></i>`
+                : "");
+        if (isIntermission(n)) b.classList.add("bonus");
         b.addEventListener("click", () => onPick(n));
         grid.append(b);
     }
@@ -171,6 +178,8 @@ export const HOWTO = `
   <li><b>Push and grab.</b> Walk into a boulder with a gap behind it to push it. Hold grab (Space, or ◆ on touch) to dig or take a gem next to you without stepping in.</li>
   <li><b>Use the creatures.</b> Anything a creature touches goes up with it. Drop a boulder on a gem bug and it bursts into nine gems.</li>
   <li><b>Every fifth cave is a bonus.</b> Dying there costs nothing, and finishing it earns a life.</li>
+  <li><b>Look before you dig.</b> Each cave opens zoomed out. Hold Tab (Y on a gamepad, ▦ on touch) to see the whole cave again.</li>
+  <li><b>Earn stars.</b> One for clearing a cave, one for 30% of the clock left, one for five gems over the quota. Choose your difficulty from the main menu.</li>
 </ol>`;
 
 interface Slide {
@@ -278,9 +287,7 @@ function wireCarousels(root: HTMLElement) {
 }
 
 export function showIntro(n: number, name: string, facts: string) {
-    $("#intro-num").textContent = caveFor(n).intermission
-        ? `Cave ${n + 1}, a bonus round`
-        : `Cave ${n + 1}, ${bandName(n)}`;
+    $("#intro-num").textContent = isIntermission(n) ? `Cave ${n + 1}, a bonus round` : `Cave ${n + 1}, ${bandName(n)}`;
     $("#intro-name").textContent = name;
     $("#intro-facts").textContent = facts;
     const el = $("#intro");

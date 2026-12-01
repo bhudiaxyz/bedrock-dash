@@ -17,7 +17,9 @@
  *   - motes(kind, color, count, w, h): the cave's ambient particles (dust drifting, spores and
  *     bubbles rising, embers flickering up, drips falling, glints twinkling), wrapped inside
  *     the cave. One more additive Points layer; count comes from the tier's particle budget.
- *   - clear(): drops every spark and halo (cave change).
+ *   - debris(x, y, color, count, speed, size, floor): lit voxel chunks that fly, spin, bounce once
+ *     and shrink away: dug dirt crumbling, rock landings, explosion wreckage. One InstancedMesh.
+ *   - clear(): drops every spark, halo and chunk (cave change).
  *
  * Highlights
  *   - No allocation per frame: buffers are written element-wise.
@@ -45,6 +47,8 @@ const HALOS = 4;
 const HALO_CUBES = 24;
 const HALO_LIFE = 0.6;
 const MOTE_CAP = 120;
+/** Voxel debris chunks alive at once (dug dirt, landings, explosions). */
+const DEBRIS = 240;
 /** [cubes, start delay (s), reach (world units)] per ring. */
 const RINGS: [number, number, number][] = [
     [16, 0, 1.5],
@@ -85,6 +89,24 @@ export class Effects {
     private moteVel = new Float32Array(MOTE_CAP * 3);
     private moteGeo = new THREE.BufferGeometry();
     private time = 0;
+    /** Debris: lit voxel chunks that fly, spin, bounce once off the floor they started on, and shrink away. */
+    private chunks = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshStandardMaterial({ roughness: 0.9 }),
+        DEBRIS
+    );
+    private chunkN = 0;
+    private chunk = Array.from({ length: DEBRIS }, () => ({
+        p: new THREE.Vector3(),
+        v: new THREE.Vector3(),
+        spin: new THREE.Vector3(),
+        rot: new THREE.Euler(),
+        size: 0,
+        life: 0,
+        max: 1,
+        floor: 0,
+        color: new THREE.Color(),
+    }));
     private q = new THREE.Quaternion();
     private c = new THREE.Color();
 
@@ -124,7 +146,11 @@ export class Effects {
         const moteLayer = new THREE.Points(this.moteGeo, (this.points.material as THREE.PointsMaterial).clone());
         (moteLayer.material as THREE.PointsMaterial).size = 0.12;
         moteLayer.frustumCulled = false;
-        scene.add(this.points, this.cubes, this.flash, moteLayer);
+        this.chunks.count = 0;
+        this.chunks.frustumCulled = false;
+        this.chunks.castShadow = false;
+        this.chunks.setColorAt(0, this.c.set(0xffffff)); // allocate instanceColor before the warm-up compile
+        scene.add(this.points, this.cubes, this.flash, moteLayer, this.chunks);
     }
 
     motes(kind: MoteKind, color: number, count: number, w: number, h: number) {
@@ -166,7 +192,54 @@ export class Effects {
         }
     }
 
+    /**
+     * `count` voxel chunks of `color` from a world point: thrown up and out at up to `speed`, each
+     * `size` across (± a third), falling to `floor` (world y) where they bounce once and settle.
+     */
+    debris(x: number, y: number, color: THREE.Color, count: number, speed = 2.5, size = 0.12, floor = y - 0.5) {
+        for (let k = 0; k < count; k++) {
+            const d = this.chunk[this.chunkN < DEBRIS ? this.chunkN++ : Math.floor(Math.random() * DEBRIS)];
+            const a = Math.random() * Math.PI * 2;
+            const s = speed * (0.35 + Math.random() * 0.65);
+            d.p.set(x + (Math.random() - 0.5) * 0.4, y + (Math.random() - 0.5) * 0.4, 0.2 + Math.random() * 0.4);
+            d.v.set(Math.cos(a) * s, Math.abs(Math.sin(a)) * s + speed * 0.4, (Math.random() - 0.2) * s * 0.5);
+            d.spin.set(Math.random() * 12 - 6, Math.random() * 12 - 6, Math.random() * 12 - 6);
+            d.size = size * (0.67 + Math.random() * 0.66);
+            d.life = d.max = 0.6 + Math.random() * 0.5;
+            d.floor = floor;
+            d.color.copy(color).multiplyScalar(0.8 + Math.random() * 0.4);
+        }
+    }
+
+    private updateDebris(dt: number) {
+        let w = 0;
+        for (let i = 0; i < this.chunkN; i++) {
+            const d = this.chunk[i];
+            if ((d.life -= dt) <= 0) continue;
+            d.v.y -= 14 * dt;
+            d.p.addScaledVector(d.v, dt);
+            if (d.p.y < d.floor + d.size / 2 && d.v.y < 0) {
+                d.p.y = d.floor + d.size / 2;
+                d.v.set(d.v.x * 0.4, -d.v.y * 0.3, d.v.z * 0.4);
+                d.spin.multiplyScalar(0.5);
+            }
+            d.rot.set(d.rot.x + d.spin.x * dt, d.rot.y + d.spin.y * dt, d.rot.z + d.spin.z * dt);
+            const s = d.size * Math.min(1, (d.life / d.max) * 3);
+            this.m4.compose(d.p, this.q.setFromEuler(d.rot), S.setScalar(s));
+            this.chunks.setMatrixAt(w, this.m4);
+            this.chunks.setColorAt(w, d.color);
+            // Keep the live chunks packed at the front (swap the record into slot w).
+            if (w !== i) [this.chunk[w], this.chunk[i]] = [this.chunk[i], this.chunk[w]];
+            w++;
+        }
+        this.chunkN = w;
+        this.chunks.count = w;
+        this.chunks.instanceMatrix.needsUpdate = true;
+        if (this.chunks.instanceColor) this.chunks.instanceColor.needsUpdate = true;
+    }
+
     update(dt: number) {
+        this.updateDebris(dt);
         let w = 0;
         for (let i = 0; i < this.n; i++) {
             const l = this.life[i] - dt;
@@ -268,6 +341,7 @@ export class Effects {
         this.halos = [];
         this.cubes.count = 0;
         this.flash.intensity = 0;
+        this.chunkN = this.chunks.count = 0;
     }
 }
 
