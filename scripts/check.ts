@@ -16,7 +16,8 @@
  *      the quota opens the exit and the exit completes the cave with a time bonus; amoeba
  *      boxed in turns to gems; magic walls turn boulders to gems; the clock runs out; lives run
  *      out into game over; intermission deaths are free; extra life every 500.
- *   4. Voxel characters: the face builder emits only air-facing faces.
+ *   4. Voxel characters: the face builder emits only air-facing faces; the creature roster has
+ *      unique ids, every species builds, none appears early, and each is met soon after its debut.
  *   5. GPU tiers on real devices' renderer strings, and the governor.
  *
  * Usage
@@ -28,7 +29,7 @@ import assert from "node:assert/strict";
 import { caveFor, generate, MINI, parseCave, reachable, SIZE, START_SAFE, T } from "../src/world/caves";
 import { Game, TICK, type GameEvent, type Input } from "../src/core/game";
 import { difficulty, isIntermission, MAX_DIFFICULTY_AT, MECHANICS, type Difficulty } from "../src/core/difficulty";
-import { voxelFaces } from "../src/render/characters";
+import { CREATURES, creatureFor, voxelFaces } from "../src/render/characters";
 import { classifyGpu, Governor, type Tier } from "../src/render/tier";
 
 const none: Input = { up: false, down: false, left: false, right: false, snap: false };
@@ -254,6 +255,20 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     assert.equal(two.solid.pos.length / 18, 5, "shared face hidden, painted voxel replaced");
     assert.equal(two.glow.pos.length / 18, 5, "glow voxel has its own faces");
     assert.equal(voxelFaces([[0, 0, 0, 3, 3, 3, 0xffffff]]).solid.pos.length / 18, 54, "3³ cube: surface only");
+}
+
+// 4b. The creature roster: unique ids, every species builds, none turns up before its cave,
+// and each is met within ten caves of its debut.
+{
+    assert.equal(new Set(CREATURES.map((c) => c.id)).size, CREATURES.length, "creature ids are unique");
+    for (const c of CREATURES) {
+        assert.ok(c.make(c.preview).group.children.length > 0, `${c.id} builds`);
+        // Caves before the kind's own debut hold none of it, so only later ones count.
+        for (let n = MECHANICS[`${c.kind}s`]; n < c.from; n++)
+            assert.notEqual(creatureFor(c.kind, n), c, `${c.id} before cave ${c.from + 1}`);
+        const met = Array.from({ length: 10 }, (_, k) => creatureFor(c.kind, c.from + k)).includes(c);
+        assert.ok(met, `${c.id} is met within ten caves of its debut`);
+    }
 }
 
 // 5. GPU tiers, on the renderer strings real devices report (WebGL UNMASKED_RENDERER_WEBGL).

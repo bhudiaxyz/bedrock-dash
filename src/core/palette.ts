@@ -7,9 +7,10 @@
  *
  * Operations
  *   - PALETTES / themeFor(n): twelve hand-picked looks, drawn from the 8-bit home-computer
- *     palette (ochre and brown, purple, olive, slate blue, …), each with its own dirt pattern,
- *     back wall and gem. Cave n takes PALETTES[n % 12], and from the second lap on a seeded
- *     hue and lightness shift, so no two caves are quite alike.
+ *     palette (ochre and brown, purple, olive, slate blue, …), each with its own dirt pattern
+ *     (one of ten DIRT_STYLES), brick bond (BRICK_STYLES), steel plate (STEEL_STYLES), back wall
+ *     and gem. Cave n takes PALETTES[n % 12], and from the second lap on a seeded hue and
+ *     lightness shift and freshly picked styles, so no two caves are quite alike.
  *   - COLORS: fixed colours (explosions, exit, magic wall, sparks).
  *   - hdr(hex, k): a linear RGB triple scaled above 1, for materials that should bloom.
  *   - applyUiColors(): writes COLORS.ui into CSS custom properties at start-up.
@@ -19,7 +20,24 @@
 import * as THREE from "three";
 import { rng } from "./random";
 
-export type DirtStyle = "loam" | "pebbly" | "clay" | "gravel" | "rooty";
+export type DirtStyle =
+    "loam" | "pebbly" | "clay" | "gravel" | "rooty" | "sandy" | "mossy" | "crystalline" | "shale" | "cracked";
+export const DIRT_STYLES: DirtStyle[] = [
+    "loam",
+    "pebbly",
+    "clay",
+    "gravel",
+    "rooty",
+    "sandy",
+    "mossy",
+    "crystalline",
+    "shale",
+    "cracked",
+];
+export type BrickStyle = "running" | "ashlar" | "cobbles";
+export const BRICK_STYLES: BrickStyle[] = ["running", "ashlar", "cobbles"];
+export type SteelStyle = "riveted" | "tread" | "banded";
+export const STEEL_STYLES: SteelStyle[] = ["riveted", "tread", "banded"];
 export type BackStyle = "plain" | "strata" | "cave" | "stars" | "roots" | "veins";
 export type MoteKind = "dust" | "spores" | "embers" | "drips" | "bubbles" | "glints";
 export type WallStyle = "rock" | "stone" | "rubble" | "marble" | "mud" | "fissured";
@@ -29,7 +47,9 @@ export interface Theme {
     dirt: number;
     dirtStyle: DirtStyle;
     brick: number;
+    brickStyle: BrickStyle;
     steel: number;
+    steelStyle: SteelStyle;
     /** Gem body colour (they glow it). */
     gem: number;
     amoeba: number;
@@ -89,7 +109,7 @@ const ROWS: Row[] = [
     ],
     [
         0x3a4aa0,
-        "gravel",
+        "shale",
         0xb0b0c0,
         0x9aa0c0,
         0x7affb0,
@@ -115,7 +135,7 @@ const ROWS: Row[] = [
     ],
     [
         0x2a7a7a,
-        "loam",
+        "sandy",
         0x9a6a4a,
         0x8aa0a8,
         0xffd04a,
@@ -128,7 +148,7 @@ const ROWS: Row[] = [
     ],
     [
         0x7a7a2a,
-        "pebbly",
+        "mossy",
         0x8a4a9a,
         0x9a9a8a,
         0x6ad8ff,
@@ -141,7 +161,7 @@ const ROWS: Row[] = [
     ],
     [
         0x4a5a7a,
-        "gravel",
+        "crystalline",
         0xc05a4a,
         0x8a94b0,
         0xffa0f0,
@@ -154,7 +174,7 @@ const ROWS: Row[] = [
     ],
     [
         0x9a7a4a,
-        "clay",
+        "cracked",
         0x6a6a7a,
         0x8a8a9a,
         0x7affe0,
@@ -193,7 +213,7 @@ const ROWS: Row[] = [
     ],
     [
         0x7a4a2a,
-        "loam",
+        "clay",
         0x5a5a6a,
         0xa0a8b8,
         0xb0a0ff,
@@ -207,13 +227,15 @@ const ROWS: Row[] = [
 ];
 
 export const PALETTES: Theme[] = ROWS.map(
-    ([dirt, dirtStyle, brick, steel, gem, amoeba, bars, wall, back, motes, mote]) => {
+    ([dirt, dirtStyle, brick, steel, gem, amoeba, bars, wall, back, motes, mote], i) => {
         const c = new THREE.Color(dirt);
         return {
             dirt,
             dirtStyle,
             brick,
+            brickStyle: BRICK_STYLES[i % BRICK_STYLES.length],
             steel,
+            steelStyle: STEEL_STYLES[Math.floor(i / 2) % STEEL_STYLES.length],
             gem,
             amoeba,
             bars,
@@ -235,13 +257,15 @@ export function themeFor(n: number): Theme {
     const dh = (r() - 0.5) * 0.16,
         dl = (r() - 0.5) * 0.12;
     const shift = (hex: number) => new THREE.Color(hex).offsetHSL(dh, 0, dl).getHex();
-    const styles: DirtStyle[] = ["loam", "pebbly", "clay", "gravel", "rooty"];
+    const pick = <T>(a: T[]) => a[Math.floor(r() * a.length)];
     return {
         ...base,
         dirt: shift(base.dirt),
         brick: shift(base.brick),
         gem: new THREE.Color(base.gem).offsetHSL(r() - 0.5, 0, 0).getHex(),
-        dirtStyle: styles[Math.floor(r() * styles.length)],
+        dirtStyle: pick(DIRT_STYLES),
+        brickStyle: pick(BRICK_STYLES),
+        steelStyle: pick(STEEL_STYLES),
     };
 }
 

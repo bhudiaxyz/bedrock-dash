@@ -17,8 +17,9 @@
  *     climb (pick swings overhead), push (a crouched heave, arms trembling, boots driving),
  *     snap (a pick jab); and on every gem, a hop with mitts thrown up and a toothy grin.
  *   - creatureModel(kind, n, colour): the creature for a hunter or gem bug in cave n, from a
- *     roster that grows as you go deeper (CREATURES): fireflies, hornets and scorpions hunt;
- *     butterflies, jewel beetles and luna moths are gem bugs.
+ *     roster that grows as you go deeper (CREATURES). Hunters: firefly (cave 2), hornet (11),
+ *     scorpion (21), cave spider (31), centipede (41). Gem bugs: butterfly (3), jewel beetle
+ *     (13), ladybird (16), luna moth (23), dragonfly (33).
  *   - Character.pose(state): eases joints toward the state's target pose by dt, so poses blend
  *     instead of snapping. Freezes when dt is 0 (paused).
  *
@@ -685,6 +686,212 @@ function lunaMoth(c: number): Character {
     };
 }
 
+// ---- Deeper newcomers --------------------------------------------------------------------------------
+
+function caveSpider(c: number): Character {
+    const dk = shade(c, 0.45);
+    const body = part(
+        [
+            // Abdomen with a pale marking, then the head with a cluster of glowing eyes.
+            [-4, 0, 0, 4, 4, 5, c],
+            [-3, 4, 1, 2, 1, 3, shade(c, 1.2)],
+            [-3, 2, 2, 2, 2, 1, 0xf0e0c0],
+            [0, 0, 1, 3, 3, 3, dk],
+            [3, 1, 1, 1, 1, 1, 0x9aff6a, 2.6],
+            [3, 1, 3, 1, 1, 1, 0x9aff6a, 2.6],
+            [3, 2, 2, 1, 1, 1, 0x9aff6a, 2.2],
+            [3, 0, 1, 1, 1, 1, dk],
+            [3, 0, 3, 1, 1, 1, dk],
+        ],
+        [0, 0, -2.5],
+        [0, 2, 0],
+        { roughness: 0.55 }
+    );
+    // Eight jointed legs: up from the body, then down to the ground.
+    const legs = [-1.5, -0.5, 0.5, 1.5].flatMap((x, i) =>
+        [-1, 1].map((side) => {
+            const l = part(
+                side > 0
+                    ? [
+                          [0, 0, 0, 1, 2, 2, dk],
+                          [0, -2, 2, 1, 3, 1, dk],
+                      ]
+                    : [
+                          [0, 0, -2, 1, 2, 2, dk],
+                          [0, -2, -3, 1, 3, 1, dk],
+                      ],
+                [-0.5, 0, 0],
+                [x * 1.4, 3, side * 2]
+            );
+            l.userData.k = i * 1.3 + (side > 0 ? 0.6 : 0);
+            l.userData.side = side;
+            return l;
+        })
+    );
+    const group = new THREE.Group();
+    group.add(body, ...legs);
+    return {
+        group,
+        pose: (s) => {
+            for (const l of legs) {
+                l.rotation.x = l.userData.side * -0.25;
+                l.rotation.z = Math.sin(s.phase * 2.2 + l.userData.k) * 0.45;
+            }
+            body.position.y = (2 + Math.abs(Math.sin(s.phase * 2.2)) * 0.3) * VOX;
+            body.rotation.z = Math.sin(s.t * 1.7) * 0.06;
+        },
+    };
+}
+
+function centipede(c: number): Character {
+    const dk = shade(c, 0.5),
+        leg = shade(c, 0.35);
+    // A chain of armoured segments, each with a pair of legs, rippling as it goes (about a cell long).
+    const SEGS = 4;
+    const segs = Array.from({ length: SEGS }, (_, i) => {
+        const seg = part(
+            [
+                [0, 0, 0, 2, 2, 4, i % 2 ? c : shade(c, 1.15)],
+                [0, 2, 1, 2, 1, 2, dk],
+                [0, -1, -1, 1, 1, 1, leg],
+                [0, -1, 4, 1, 1, 1, leg],
+            ],
+            [-1, 0, -2],
+            [2 - i * 2, 0.5, 0],
+            { roughness: 0.4, metalness: 0.2 }
+        );
+        return seg;
+    });
+    const head = part(
+        [
+            [0, 0, 0, 3, 3, 4, shade(c, 1.3)],
+            [3, 1, 0, 1, 1, 1, 0xffd04a, 2.4],
+            [3, 1, 3, 1, 1, 1, 0xffd04a, 2.4],
+            [3, 0, 1, 1, 1, 2, dk],
+            [2, 3, 0, 1, 2, 1, dk],
+            [2, 3, 3, 1, 2, 1, dk],
+            [3, 4, -1, 1, 1, 1, dk],
+            [3, 4, 4, 1, 1, 1, dk],
+        ],
+        [-1.5, 0, -2],
+        [4, 0.5, 0],
+        { roughness: 0.4 }
+    );
+    const group = new THREE.Group();
+    group.add(...segs, head);
+    return {
+        group,
+        pose: (s) => {
+            segs.forEach((g, i) => {
+                const w = Math.sin(s.phase * 2 - i * 0.9);
+                g.position.y = (0.5 + Math.max(0, w) * 0.7) * VOX;
+                g.position.z = w * 0.6 * VOX;
+            });
+            head.position.y = (0.5 + Math.max(0, Math.sin(s.phase * 2 + 0.9)) * 0.6) * VOX;
+            head.rotation.y = Math.sin(s.t * 3) * 0.2;
+        },
+    };
+}
+
+function ladybird(c: number): Character {
+    const black = 0x141010;
+    // A red dome with black spots; the wing cases flick open now and then for a buzz.
+    const spot = (x: number, z: number): Box => [x, 3, z, 1, 1, 1, black];
+    const cases = [-1, 1].map((side) =>
+        part(
+            [
+                [-3, 0, side > 0 ? 0 : -3, 6, 3, 3, c],
+                [-2, 3, side > 0 ? 0 : -2, 4, 1, 2, shade(c, 1.2)],
+                spot(-1, side > 0 ? 1 : -2),
+                spot(1, side > 0 ? 0 : -1),
+                [-2, 2, side > 0 ? 2 : -3, 1, 1, 1, black],
+            ],
+            [0, 0, 0],
+            [0, 1, 0],
+            { roughness: 0.25 }
+        )
+    );
+    const body = part(
+        [
+            [-3, 0, -2, 6, 1, 4, black],
+            [3, 0, -2, 2, 2, 4, black],
+            [3, 2, -2, 2, 1, 4, 0xf0f0e8],
+            [5, 1, -1, 1, 1, 1, 0xffffff, 1.8],
+            [5, 1, 0, 1, 1, 1, 0xffffff, 1.8],
+        ],
+        [0, 0, 0],
+        [0, 1, 0]
+    );
+    const wings = [-1, 1].map((side) =>
+        part([[-4, 0, side > 0 ? 0 : -3, 5, 1, 3, 0xd8e0f0]], [0, 0, 0], [0, 3.5, 0], {
+            transparent: true,
+            opacity: 0.7,
+        })
+    );
+    const group = new THREE.Group();
+    group.add(body, ...cases, ...wings);
+    return {
+        group,
+        pose: (s) => {
+            // Every few seconds: cases lift, wings blur, a little hover; otherwise it scuttles.
+            const cyc = s.t % 3.2;
+            const open = cyc < 0.8 ? Math.sin((cyc / 0.8) * Math.PI) : 0;
+            cases[0].rotation.x = -open * 0.9;
+            cases[1].rotation.x = open * 0.9;
+            for (const [i, w] of wings.entries()) {
+                w.visible = open > 0.1;
+                w.rotation.x = (i ? 1 : -1) * (0.3 + Math.sin(s.t * 45) * 0.5);
+            }
+            const y = 1 + open * 2 + Math.abs(Math.sin(s.phase * 2.5)) * 0.25;
+            for (const p of [body, ...cases]) p.position.y = y * VOX;
+            for (const w of wings) w.position.y = (y + 2.5) * VOX;
+        },
+    };
+}
+
+function dragonfly(c: number): Character {
+    const hi = shade(c, 1.35),
+        dk = shade(c, 0.5);
+    // A long, thin, segmented body with huge glowing eyes and two pairs of glassy wings.
+    const body = part(
+        [
+            [-7, 0, 0, 6, 1, 1, c],
+            [-7, 0, 0, 1, 1, 1, dk],
+            [-5, 0, 0, 1, 1, 1, dk],
+            [-3, 0, 0, 1, 1, 1, dk],
+            [-1, 0, -1, 3, 2, 3, hi],
+            [2, 0, -1, 2, 2, 3, 0x7affe0, 2.2],
+        ],
+        [0, 0, -0.5],
+        [0, 4, 0],
+        { roughness: 0.3, metalness: 0.4 }
+    );
+    const wing = (side: number, x: number): THREE.Group =>
+        part([[x - 1, 0, side > 0 ? 0 : -5, 2, 1, 5, 0xe8f8ff]], [0, 0, 0], [0, 5, side * 0.5], {
+            transparent: true,
+            opacity: 0.55,
+            roughness: 0.1,
+        });
+    const wings = [wing(-1, 0.5), wing(1, 0.5), wing(-1, -1.5), wing(1, -1.5)];
+    const group = new THREE.Group();
+    group.add(body, ...wings);
+    return {
+        group,
+        pose: (s) => {
+            wings.forEach((w, i) => {
+                const f = Math.sin(s.t * 50 + (i > 1 ? 1.4 : 0)) * 0.6;
+                w.rotation.x = i % 2 ? f : -f;
+            });
+            // Darting: hovers still, then flicks forward and up a little.
+            const dart = Math.max(0, Math.sin(s.t * 2.3)) ** 8;
+            const y = 4 + Math.sin(s.t * 3.1) * 0.6 + dart;
+            body.position.y = y * VOX;
+            body.rotation.z = 0.1 - dart * 0.2;
+            for (const w of wings) w.position.y = (y + 1) * VOX;
+        },
+    };
+}
+
 // ---- Roster -------------------------------------------------------------------------------------------
 
 export type CreatureKind = "hunter" | "gembug";
@@ -757,11 +964,51 @@ export const CREATURES: Creature[] = [
         preview: 0x9af0b0,
         make: lunaMoth,
     },
+    {
+        id: "ladybird",
+        name: "Ladybird",
+        kind: "gembug",
+        from: 15,
+        blurb: "Scuttles the right-hand wall and every few seconds pops its wing cases for a buzzing hover. Spotted shell, gem-filled insides: drop a boulder on it.",
+        preview: 0xe03a2a,
+        make: ladybird,
+    },
+    {
+        id: "cave-spider",
+        name: "Cave spider",
+        kind: "hunter",
+        from: 30,
+        blurb: "Eight legs and a cluster of green eyes, picking its way along the left-hand wall. Never let it corner you in a dead end.",
+        preview: 0x5a4a6a,
+        make: caveSpider,
+    },
+    {
+        id: "dragonfly",
+        name: "Dragonfly",
+        kind: "gembug",
+        from: 32,
+        blurb: "Hovers, then darts, always along the right-hand wall, its four glassy wings a blur. The gem bug of the deep caves.",
+        preview: 0x3a8ad0,
+        make: dragonfly,
+    },
+    {
+        id: "centipede",
+        name: "Centipede",
+        kind: "hunter",
+        from: 40,
+        blurb: "A rippling chain of armoured segments with glowing eyes, the deepest hunter of all. Same left-hand route, no mercy.",
+        preview: 0xb07a2a,
+        make: centipede,
+    },
 ];
 
-/** The model for a creature of `kind` in cave n: the newest the cave allows, rotating with n. */
-export function creatureModel(kind: CreatureKind, n: number, col: THREE.Color): Character {
+/** The species of `kind` met in cave n: the newest the cave allows, rotating with n. */
+export function creatureFor(kind: CreatureKind, n: number): Creature {
     const pool = CREATURES.filter((e) => e.kind === kind && e.from <= Math.max(n, MECHANICS[`${kind}s`]));
-    const e = pool[pool.length - 1 - (n % pool.length)];
-    return e.make(col.getHex());
+    return pool[pool.length - 1 - (n % pool.length)];
+}
+
+/** The model for a creature of `kind` in cave n, in the cave's colour. */
+export function creatureModel(kind: CreatureKind, n: number, col: THREE.Color): Character {
+    return creatureFor(kind, n).make(col.getHex());
 }

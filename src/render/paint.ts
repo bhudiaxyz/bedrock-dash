@@ -8,11 +8,14 @@
  * Operations
  *   - seedOf(name): FNV-1a hash of a cave name, the seed for everything below.
  *   - canvasTex(size, paint, seed): a nearest-filtered, repeating canvas texture.
- *   - dirtTextures(theme, seed): DIRT_VARIANTS 16 × 16 dirt tiles in the cave's colour: loam,
- *     pebbly, clay, gravel or rooty (theme.dirtStyle), each seeded differently and one in a
- *     second style, so a dirt field never repeats visibly.
- *   - caveTiles(theme, seed): brick (staggered, every brick its own shade, chipped), steel
- *     (riveted plate), magic wall (brick with rune grooves, plus a glow map) and amoeba.
+ *   - dirtTextures(theme, seed): DIRT_VARIANTS 16 × 16 dirt tiles in the cave's colour, in one
+ *     of ten styles: loam, pebbly, clay, gravel, rooty, sandy (ripples), mossy (tufts from the
+ *     top), crystalline (glinting flecks), shale (diagonal plates) or cracked (dried earth). Two
+ *     variants use theme.dirtStyle and two use seeded second and third styles, all seeded
+ *     differently, so a dirt field never repeats visibly.
+ *   - caveTiles(theme, seed): brick (theme.brickStyle: running bond, ashlar blocks or cobbles,
+ *     every stone its own shade), steel (theme.steelStyle: riveted, diamond tread or banded, all
+ *     with the same bevelled rim), magic wall (brick with rune grooves, plus a glow map), amoeba.
  *   - backdropTextures(theme, seed): the back wall seen through dug tunnels, in three layers:
  *       1. the theme gradient, quantised into flat bands;
  *       2. natural rock (theme.wall, mottled with soft patches of a second seeded style):
@@ -31,7 +34,14 @@
  */
 import * as THREE from "three";
 import { rng } from "../core/random";
-import { WALL_STYLES, type DirtStyle, type Theme } from "../core/palette";
+import {
+    DIRT_STYLES,
+    WALL_STYLES,
+    type BrickStyle,
+    type DirtStyle,
+    type SteelStyle,
+    type Theme,
+} from "../core/palette";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -431,6 +441,70 @@ const DIRT: Record<DirtStyle, (g: Ctx, r: () => number, c: number) => void> = {
             }
         }
     },
+    sandy: (g, r, c) => {
+        // Fine, low-contrast grain with a couple of wind-ripple lines.
+        for (let i = 0; i < 90; i++) {
+            g.fillStyle = css(c, 0.85 + r() * 0.3);
+            px(g, Math.floor(r() * 16), Math.floor(r() * 16));
+        }
+        for (let k = 0; k < 2; k++) {
+            const y0 = 3 + Math.floor(r() * 10);
+            g.fillStyle = css(c, 1.2);
+            for (let x = 0; x < 16; x++) px(g, x, y0 + Math.round(Math.sin(x * 0.8 + k * 2) * 1));
+        }
+    },
+    mossy: (g, r, c) => {
+        DIRT.loam(g, r, c);
+        // Tufts of moss creeping down from the top edge.
+        for (let i = 0; i < 4; i++) {
+            const x = Math.floor(r() * 15),
+                len = 1 + Math.floor(r() * 4);
+            for (let y = 0; y < len; y++) {
+                g.fillStyle = y === 0 ? "#8ac04a" : r() < 0.5 ? "#5a8a3a" : "#6aa040";
+                px(g, x + (r() < 0.3 ? 1 : 0), y + 1, 2, 1);
+            }
+        }
+    },
+    crystalline: (g, r, c) => {
+        DIRT.loam(g, r, c);
+        // Tiny mineral flecks that catch the light, each with a shadow pixel.
+        for (let i = 0; i < 6; i++) {
+            const x = Math.floor(r() * 15),
+                y = Math.floor(r() * 15);
+            g.fillStyle = r() < 0.5 ? "#e8fcff" : "#a8f0ff";
+            px(g, x, y);
+            g.fillStyle = css(c, 0.45);
+            px(g, x + 1, y + 1);
+        }
+    },
+    shale: (g, r, c) => {
+        // Thin diagonal plates: a dark seam with a lit edge above it.
+        for (let d = -16; d < 32; d += 3 + Math.floor(r() * 3)) {
+            const k = 0.8 + r() * 0.3;
+            for (let x = 0; x < 16; x++) {
+                g.fillStyle = css(c, k * 0.55);
+                px(g, x, Math.floor(d + x * 0.5));
+                g.fillStyle = css(c, k * 1.15);
+                px(g, x, Math.floor(d + x * 0.5) - 1);
+            }
+        }
+    },
+    cracked: (g, r, c) => {
+        DIRT.sandy(g, r, c);
+        // Dried-out earth: a branching network of cracks with lit lips.
+        const crack = (x: number, y: number, n: number) => {
+            for (let k = 0; k < n; k++) {
+                g.fillStyle = css(c, 0.4);
+                px(g, x, y);
+                g.fillStyle = css(c, 1.2);
+                px(g, x, y - 1);
+                if (r() < 0.5) x += r() < 0.5 ? -1 : 1;
+                else y += r() < 0.5 ? -1 : 1;
+                if (r() < 0.12) crack(x, y, Math.floor(n / 2));
+            }
+        };
+        crack(Math.floor(r() * 16), Math.floor(r() * 16), 14);
+    },
 };
 
 /** A pixel bevel in the dirt's own colour: the light top-left and dark bottom-right of a 1984 tile. */
@@ -443,15 +517,20 @@ function tileBevel(g: Ctx, c: number) {
 }
 
 export function dirtTextures(th: Theme, seed: number) {
-    const styles: DirtStyle[] = ["loam", "pebbly", "clay", "gravel", "rooty"];
-    const other = styles[(styles.indexOf(th.dirtStyle) + 1 + (seed % 4)) % styles.length];
+    // Three styles per cave: the theme's on two variants, then two others seeded from the cave.
+    const i = DIRT_STYLES.indexOf(th.dirtStyle);
+    const n = DIRT_STYLES.length;
+    const second = DIRT_STYLES[(i + 1 + (seed % (n - 1))) % n];
+    let third = DIRT_STYLES[(i + 1 + ((seed >>> 4) % (n - 1))) % n];
+    if (third === second) third = DIRT_STYLES[(DIRT_STYLES.indexOf(second) + 1) % n];
+    const styles = [th.dirtStyle, th.dirtStyle, second, third];
     return Array.from({ length: DIRT_VARIANTS }, (_, v) =>
         canvasTex(
             16,
             (g, r) => {
                 g.fillStyle = css(th.dirt, 0.92 + r() * 0.12);
                 g.fillRect(0, 0, 16, 16);
-                DIRT[v === DIRT_VARIANTS - 1 ? other : th.dirtStyle](g, r, th.dirt);
+                DIRT[styles[v]](g, r, th.dirt);
                 tileBevel(g, th.dirt);
             },
             seed + v * 977
@@ -459,54 +538,128 @@ export function dirtTextures(th: Theme, seed: number) {
     );
 }
 
-function bricks(g: Ctx, r: () => number, c: number) {
-    g.fillStyle = css(c, 0.35);
-    g.fillRect(0, 0, 16, 16);
-    for (let row = 0; row < 4; row++) {
-        const off = row % 2 ? 4 : 0;
-        for (let x = -off; x < 16; x += 8) {
-            const k = 0.8 + r() * 0.35;
-            g.fillStyle = css(c, k);
-            px(g, x, row * 4, 7, 3);
-            if (x + 7 > 16) g.fillRect(0, row * 4, x + 7 - 16, 3);
-            g.fillStyle = css(c, k + 0.25);
-            px(g, x, row * 4, 6, 1);
-            if (r() < 0.35) {
-                g.fillStyle = css(c, 0.45);
-                px(g, x + 1 + Math.floor(r() * 5), row * 4 + 1 + Math.floor(r() * 2));
+const BRICK: Record<BrickStyle, (g: Ctx, r: () => number, c: number) => void> = {
+    // Staggered running bond: four courses of 7 × 3 bricks, each its own shade, some chipped.
+    running: (g, r, c) => {
+        g.fillStyle = css(c, 0.35);
+        g.fillRect(0, 0, 16, 16);
+        for (let row = 0; row < 4; row++) {
+            const off = row % 2 ? 4 : 0;
+            for (let x = -off; x < 16; x += 8) {
+                const k = 0.8 + r() * 0.35;
+                g.fillStyle = css(c, k);
+                px(g, x, row * 4, 7, 3);
+                if (x + 7 > 16) g.fillRect(0, row * 4, x + 7 - 16, 3);
+                g.fillStyle = css(c, k + 0.25);
+                px(g, x, row * 4, 6, 1);
+                if (r() < 0.35) {
+                    g.fillStyle = css(c, 0.45);
+                    px(g, x + 1 + Math.floor(r() * 5), row * 4 + 1 + Math.floor(r() * 2));
+                }
             }
         }
-    }
+    },
+    // Big dressed stone blocks, two courses, with tooling marks.
+    ashlar: (g, r, c) => {
+        g.fillStyle = css(c, 0.3);
+        g.fillRect(0, 0, 16, 16);
+        for (let row = 0; row < 2; row++) {
+            const off = row % 2 ? 5 : 0;
+            for (let x = -off; x < 16; x += 10) {
+                const k = 0.78 + r() * 0.3;
+                const w = 9;
+                g.fillStyle = css(c, k);
+                px(g, x, row * 8, w, 7);
+                if (x + w > 16) g.fillRect(0, row * 8, x + w - 16, 7);
+                g.fillStyle = css(c, k + 0.28);
+                px(g, x, row * 8, w - 1, 1);
+                g.fillStyle = css(c, k * 0.7);
+                for (let t = 0; t < 3; t++) px(g, x + 1 + Math.floor(r() * 7), row * 8 + 2 + Math.floor(r() * 4), 2, 1);
+            }
+        }
+    },
+    // Rounded field stones set in mortar.
+    cobbles: (g, r, c) => {
+        g.fillStyle = css(c, 0.32);
+        g.fillRect(0, 0, 16, 16);
+        for (let i = 0; i < 9; i++) {
+            const x = (i % 3) * 5.4 + 2.6 + (r() - 0.5) * 1.5,
+                y = Math.floor(i / 3) * 5.4 + 2.6 + (r() - 0.5) * 1.5,
+                rad = 2 + r() * 0.6;
+            const k = 0.75 + r() * 0.35;
+            g.fillStyle = css(c, k);
+            g.beginPath();
+            g.ellipse(x, y, rad, rad * (0.8 + r() * 0.2), r() * 3, 0, Math.PI * 2);
+            g.fill();
+            g.fillStyle = css(c, k + 0.3);
+            g.fillRect(Math.floor(x - 1), Math.floor(y - rad + 0.5), 2, 1);
+        }
+    },
+};
+
+const STEEL: Record<SteelStyle, (g: Ctx, r: () => number, c: number) => void> = {
+    // A plate with a diagonal sheen and a rivet in each corner.
+    riveted: (g, r, c) => {
+        for (let i = 0; i < 16; i++) {
+            g.fillStyle = `rgba(255,255,255,${0.05 + r() * 0.05})`;
+            px(g, i, 15 - i, 2, 1);
+        }
+        for (const [x, y] of [
+            [3, 3],
+            [11, 3],
+            [3, 11],
+            [11, 11],
+        ])
+            rivet(g, c, x, y);
+    },
+    // Diamond tread plate: raised lozenges in alternating directions.
+    tread: (g, _r, c) => {
+        for (let y = 3; y < 14; y += 4)
+            for (let x = 3; x < 14; x += 4) {
+                const flip = ((x + y) / 4) % 2 < 1;
+                g.fillStyle = css(c, 1.4);
+                g.fillRect(x - 1 + (flip ? 0 : 1), y - 1, 2, 1);
+                g.fillStyle = css(c, 0.5);
+                g.fillRect(x - (flip ? 0 : 1), y, 2, 1);
+            }
+    },
+    // Two bolted bands across a darker plate.
+    banded: (g, _r, c) => {
+        g.fillStyle = css(c, 0.65);
+        g.fillRect(2, 2, 12, 12);
+        for (const y of [3, 10]) {
+            g.fillStyle = css(c, 1.1);
+            g.fillRect(2, y, 12, 3);
+            g.fillStyle = css(c, 1.45);
+            g.fillRect(2, y, 12, 1);
+            rivet(g, c, 3, y + 1);
+            rivet(g, c, 11, y + 1);
+        }
+    },
+};
+
+function rivet(g: Ctx, c: number, x: number, y: number) {
+    g.fillStyle = css(c, 0.4);
+    g.fillRect(x, y, 2, 2);
+    g.fillStyle = css(c, 1.5);
+    g.fillRect(x, y, 1, 1);
 }
 
 export function caveTiles(th: Theme, seed: number) {
-    const brick = canvasTex(16, (g, r) => bricks(g, r, th.brick), seed + 11);
+    const brick = canvasTex(16, (g, r) => BRICK[th.brickStyle](g, r, th.brick), seed + 11);
     const steel = canvasTex(
         16,
         (g, r) => {
             g.fillStyle = css(th.steel, 0.85);
             g.fillRect(0, 0, 16, 16);
-            for (let i = 0; i < 16; i++) {
-                g.fillStyle = `rgba(255,255,255,${0.05 + r() * 0.05})`;
-                px(g, i, 15 - i, 2, 1);
-            }
+            STEEL[th.steelStyle](g, r, th.steel);
+            // Every plate gets the same bevelled rim, so steel always reads as steel.
             g.fillStyle = css(th.steel, 1.35);
             g.fillRect(0, 0, 16, 2);
             g.fillRect(0, 0, 2, 16);
             g.fillStyle = css(th.steel, 0.45);
             g.fillRect(0, 14, 16, 2);
             g.fillRect(14, 0, 2, 16);
-            for (const [x, y] of [
-                [3, 3],
-                [11, 3],
-                [3, 11],
-                [11, 11],
-            ]) {
-                g.fillStyle = css(th.steel, 0.4);
-                g.fillRect(x, y, 2, 2);
-                g.fillStyle = css(th.steel, 1.5);
-                g.fillRect(x, y, 1, 1);
-            }
         },
         seed + 12
     );
@@ -515,7 +668,7 @@ export function caveTiles(th: Theme, seed: number) {
     const magic = canvasTex(
         16,
         (g, r) => {
-            bricks(g, r, 0x5a4a7a);
+            BRICK.running(g, r, 0x5a4a7a);
             for (let i = 0; i < 6; i++)
                 runes.push([Math.floor(r() * 14), Math.floor(r() * 4) * 4 + 1, 1 + Math.floor(r() * 3), 1]);
             g.fillStyle = "#1a1030";
