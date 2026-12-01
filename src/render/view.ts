@@ -19,7 +19,8 @@
  *     magic) only when the game has ticked; poses every mover each frame, interpolated between
  *     ticks by game.alpha and each cell's dx / dy; animates gems (a slow tumble, a flicker, a
  *     glow), amoeba (wobble), explosions, the magic wall, inbox and exit; poses the digger and
- *     creatures; moves the camera; renders.
+ *     creatures; moves the camera; renders. The digger turns side-on and leans into a boulder
+ *     it is pushing, which quivers, with boot dust; a gem pickup (game.gotAt) cues its cheer.
  *   - warmup(): compileAsync over the whole scene plus one composer render, at boot.
  *   - burst(c, r, color, n) / halo(c, r, color): sparks and the voxel pickup halo at a cell.
  *   - degrade(): one quality step down, for the Governor (render/tier.ts).

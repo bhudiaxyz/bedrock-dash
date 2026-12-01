@@ -270,9 +270,10 @@ kbd {
 
 /* ---- Splash and main menu -------------------------------------------------------------------- */
 /* The splash is a title screen dug into the ground: a dirt field of pixel tiles, the emblem (a
- * boulder poised over a dirt seam with a gem below, rolling in once), the raster-striped title,
+ * boulder poised over a dirt seam with a gem below: pixel art until render/emblem.ts swaps in its
+ * animated voxel version), the raster-striped title,
  * then the gem-pip loader, which lights with the real boot steps (main.ts). Once ready
- * (#boot.ready) the loader gives way to the menu, and the dirt thins over the live attract cave. */
+ * (#boot.ready) the loader gives way to the menu, and the splash dims the live attract cave behind it. */
 #boot {
     position: fixed;
     inset: 0;

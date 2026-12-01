@@ -8,8 +8,9 @@
  *
  * Operations
  *   - startup(): the boot sequence behind the splash, one STEPS stage at a time: detect the tier
- *     (or explain a missing WebGL2), bring the voxel emblem to life (render/emblem.ts), build the View, build the attract cave, pre-compile the
- *     shaders (view.warmup), wait for fonts (capped at 1.5 s), then show the main menu. step()
+ *     (or explain a missing WebGL2), bring the voxel emblem to life (render/emblem.ts), build the
+ *     View, build the attract cave, pre-compile the shaders (view.warmup), wait for fonts
+ *     (capped at 1.5 s), then show the main menu. step()
  *     lights the splash's gem pips, names the stage, and yields two frames so it paints.
  *   - showMenu() / startRun(n): switch between the splash menu and a run. Continue starts at the
  *     deepest cave reached; Cave select lists every one reached so far.

@@ -188,7 +188,7 @@ const CAST: Slide[] = [
         id: "digger",
         name: "Cobble (you)",
         meta: "digger",
-        blurb: "Short, stout and stubborn, in a hooded cap and goggles as big as gems, with a pickaxe and a lantern on the pack. Keep Cobble waiting and the foot starts tapping.",
+        blurb: "Stubborn and sure-footed, in a hooded leather cap and brass goggles, with a pickaxe and a lantern on the pack. Every gem gets a hop and a grin; keep Cobble waiting and the foot starts tapping.",
     },
     ...[...CREATURES]
         .sort((a, b) => a.from - b.from)

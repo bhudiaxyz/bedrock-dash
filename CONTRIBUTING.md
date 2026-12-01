@@ -26,7 +26,7 @@ src/
   core/    game (rules), difficulty, palette, save, random      — pure, no DOM / three.js
   world/   caves (tiles, generator, names, ASCII parser)         — pure
   render/  view, characters (voxel rigs), models (boulders, gems, Help props),
-           paint (procedural textures), preview (Help turntables), tier
+           paint (procedural textures), preview (Help turntables), emblem (splash), tier
   fx/      audio (WebAudio synth + tune), effects (sparks, halos, motes)
   ui/      hud, menu
   player/  input (keyboard, nipplejs joypad, gamepads)
@@ -69,13 +69,13 @@ The flood fill treats boulders as passable (they can be pushed or dropped), so a
 - **View:** one `InstancedMesh` per look. Steel, brick, magic wall and the four dirt variants are re-laid only when the game ticks. Boulders, gems, glow halos, amoeba and explosions are posed every frame, interpolated by `game.alpha` and each cell's `dx / dy`.
 - **Boulders and gems:** boulders are seeded voxel spheres (four variants); their roll angle derives from x, so they spin as they move with no extra state. Gems are flat-shaded cuts (brilliant and octahedron) with HDR colour (`toneMapped: false`), a per-instance flicker and glint, and an additive halo; bloom does the rest.
 - **Camera:** shows about 12.5 rows on landscape and 11 columns on portrait, never more than the whole cave. It eases after the digger, clamped to the cave, from slightly above so the block tops show.
-- **Characters:** `voxelFaces` emits only air-facing faces, each voxel brightness-jittered. Parts hang from joints, and poses ease by dt. Cobble (squat, hooded, goggled, teal coat, pickaxe and lantern) is deliberately unlike the sibling projects' tall overalled heroes. Creatures: firefly, hornet and scorpion (hunters); butterfly, jewel beetle and luna moth (gem bugs). Each cave uses its newest allowed species per kind, in its own seeded colour.
+- **Characters:** `voxelFaces` emits only air-facing faces, each voxel brightness-jittered. Parts hang from joints, and poses ease by dt. Cobble (hooded leather cap with ear flaps, brass goggles, quilted teal coat, chunky boots, big mitts, pickaxe and lantern; about 18 voxels tall, drawn at `DIGGER_SCALE`) is deliberately unlike the sibling projects' overalled heroes. Poses: idle, tap (kept waiting), walk (a waddle), climb (pick swings overhead), push (a crouched heave; the view also turns Cobble side-on, leans it into the boulder's cell, makes the boulder quiver and kicks up boot dust) and snap. On every gem (`Game.gotAt`) Cobble hops with mitts and pick thrown up and grins for `GRIN` seconds. Creatures: firefly, hornet and scorpion (hunters); butterfly, jewel beetle and luna moth (gem bugs). Each cave uses its newest allowed species per kind, in its own seeded colour.
 - **Textures** (`paint.ts`): 16 × 16 nearest-filtered canvases per cave: dirt in five styles (four variants, one in a second style), staggered brick, riveted steel, rune-grooved magic wall with a glow map, amoeba. The back wall's rock and feature painters come from Mayhem Miner.
 - **Palette** (`palette.ts`): twelve base themes from the 8-bit home-computer palette; from cave 13 on, hue and lightness are shifted per cave.
 
 ## 8. UI, menus and progress (input, audio)
 
-- **Splash:** a dirt field of pixel tiles, the pixel-art emblem (a boulder rolling onto a dirt seam over a gem), the raster-striped Silkscreen title, and a ten-gem loader lit by the real boot steps. Once ready, the splash becomes the main menu over a live attract cave. Every surface is a bevelled tile (light top-left, dark bottom-right), the same bevel the in-game tiles are painted with.
+- **Splash:** a dirt field of pixel tiles, the emblem, the raster-striped Silkscreen title, and a ten-gem loader lit by the real boot steps. The emblem is pixel-art SVG until the JS runs, then `render/emblem.ts` replaces it with a small voxel turntable built from the game's models: a boulder teetering (and every five seconds rolling off and back) on a voxel dirt seam, dust falling, and a spinning, glowing gem with sparkles. It keeps the SVG without WebGL, draws one still frame under reduced motion, and doesn't render during play. Once ready, the splash becomes the main menu over a live attract cave, dimmed by a scrim so the menu stays the focus. Every surface is a bevelled tile (light top-left, dark bottom-right), the same bevel the in-game tiles are painted with.
 - **HUD:** a one-line strip across the top, after the original: gems needed, gem value, collected, time, score, best, lives. The screen flashes once when the exit opens.
 - **Save:** `bd-save` in localStorage `{ best, reached, seenHelp }`, merged over defaults. Keep it backward-compatible. Mute is `bd-muted`.
 - **Input:** keys by `KeyboardEvent.code`; a four-way nipplejs joypad (dominant axis past a dead zone) plus a hold-to-grab button; gamepads. A tap shorter than a tick still moves once (`TAP_MS`, consumed by the next tick).
@@ -87,6 +87,6 @@ The flood fill treats boulders as passable (they can be pushed or dropped), so a
 
 ## 10. Checks and tooling
 
-- `npm run check` (`scripts/check.ts`): generated-cave invariants for caves 1–200 and mechanic debuts; the difficulty curve; rules on small ASCII labs (`parseCave`) covering falling, crushing, rolling, digging, pushing, snap, hunters, gem bugs, the quota and exit, amoeba, magic wall, timeout, game over, intermissions and extra lives; voxel face culling; GPU tiers and the governor. New rules or generator changes get an assert here.
+- `npm run check` (`scripts/check.ts`): generated-cave invariants for caves 1–200 and mechanic debuts; the difficulty curve; rules on small ASCII labs (`parseCave`) covering falling, crushing, rolling, digging, pushing, snap (and the pickup time the view's cheer reads), hunters, gem bugs, the quota and exit, amoeba, magic wall, timeout, game over, intermissions and extra lives; voxel face culling; GPU tiers and the governor. New rules or generator changes get an assert here.
 - `python scripts/smoke.py` against `npm run preview`: boots desktop, portrait and landscape phones, starts a run, moves, presses the touch grab button, and pauses.
 - `npm run format`: Prettier.

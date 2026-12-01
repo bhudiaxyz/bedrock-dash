@@ -6,12 +6,12 @@ Instructions for coding agents working in this repository. Explicit user instruc
 
 - Grid digging game (a Boulder Dash homage): TypeScript, Vite, three.js, nipplejs; package manager npm. `CONTRIBUTING.md` is the design document; source file headers cite its sections (`CONTRIBUTING.md "6. Rules"`).
 - Commands:
-  - `npm run dev`: dev server on port 5211 (`/bedrock-dash/`).
-  - `npm run typecheck`.
-  - `npm run check`: headless asserts in `scripts/check.ts` (generated-cave invariants, rules on ASCII labs, GPU tiers). This is the test suite; there is no test framework.
-  - `npm run build`.
-  - `python scripts/smoke.py`: Playwright browser smoke test; needs `npm run preview` running.
-  - `npm run format`: Prettier (run it on the files you touch only).
+    - `npm run dev`: dev server on port 5211 (`/bedrock-dash/`).
+    - `npm run typecheck`.
+    - `npm run check`: headless asserts in `scripts/check.ts` (generated-cave invariants, rules on ASCII labs, GPU tiers). This is the test suite; there is no test framework.
+    - `npm run build`.
+    - `python scripts/smoke.py`: Playwright browser smoke test; needs `npm run preview` running.
+    - `npm run format`: Prettier (run it on the files you touch only).
 - `src/core/` and `src/world/` are pure (no DOM, no three.js, no `enum` or constructor parameter properties: Node strips types) so they run headless in `scripts/check.ts`. `src/render/` reads game state and never writes it.
 - Caves are generated from their number (`world/caves.ts`); the same number must always give the same cave. Labs for checks use `parseCave` ASCII.
 - Rendering quality is tiered (`render/tier.ts`); test with `?tier=high|mobile-high|mid|low`. The touch layout comes from `pointer: coarse` CSS in `src/styles.css`.
