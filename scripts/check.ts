@@ -18,6 +18,7 @@
  *      out into game over; intermission deaths are free; extra life every 500; pace scales game time; landings report the drop; difficulty settings and
  *      stars; bombs, keys and doors, slime, conveyors, growing walls and the flood; trace packing
  *      and an exact replay of a solver run; Easy's rewind; gem rush and single-cave mode.
+ *   3b. The touch joypad (player/joy.ts): throw and angle hysteresis, flick steps, hold to walk.
  *   4. Voxel characters: the face builder emits only air-facing faces; the creature roster has
  *      unique ids, every species builds, none appears early, and each is met soon after its debut.
  *   5. GPU tiers on real devices' renderer strings, and the governor.
@@ -43,6 +44,7 @@ import {
     type Input,
 } from "../src/core/game";
 import { decode, pack, unpack } from "../src/core/replay";
+import { joyDirection, JoyPad, REPEAT_MS } from "../src/player/joy";
 import { difficulty, isIntermission, MAX_DIFFICULTY_AT, MECHANICS, type Difficulty } from "../src/core/difficulty";
 import { CREATURES, creatureFor, voxelFaces } from "../src/render/characters";
 import { classifyGpu, Governor, type Tier } from "../src/render/tier";
@@ -404,6 +406,29 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     g.score = 495;
     run(go("right"), 1);
     assert.ok(events.includes("extra") && g.lives === 4, "extra life at 500");
+}
+
+// 3b. The touch joypad: hysteresis on throw and angle, one step per flick, hold to walk, quick turns.
+{
+    assert.equal(joyDirection(0.3, 0, null), null, "a light touch doesn't engage");
+    assert.equal(joyDirection(0.3, 0, "right"), "right", "but once engaged, a light touch holds");
+    assert.equal(joyDirection(0.2, 0, "right"), null, "and below RELEASE it lets go");
+    assert.equal(joyDirection(0.6, 0.65, "right"), "right", "wobble across the diagonal keeps the direction");
+    assert.equal(joyDirection(0.45, 0.85, "right"), "up", "a clear push up turns");
+    assert.equal(joyDirection(-0.8, 0.1, "right"), "left", "reversing on the same axis is immediate");
+    const j = new JoyPad();
+    j.move(1, 0, 0);
+    j.release();
+    assert.equal(j.sample(150), "right", "a flick released before the tick still steps");
+    j.ticked();
+    assert.equal(j.sample(160), null, "exactly once");
+    j.move(0, 1, 1000);
+    assert.equal(j.sample(1050), "up", "a hold steps at once...");
+    j.ticked();
+    assert.equal(j.sample(1100), null, "...waits...");
+    assert.equal(j.sample(1000 + REPEAT_MS), "up", "...then walks");
+    j.move(1, 0, 1400);
+    assert.equal(j.sample(1401), "right", "turning while walking needs no new delay");
 }
 
 // 4. Voxel characters: only faces exposed to air are emitted, glow voxels go to their own set.

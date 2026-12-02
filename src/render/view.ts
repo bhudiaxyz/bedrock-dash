@@ -116,6 +116,8 @@ const GLOW_WORMS = 40;
 const ALARM_CELLS = 2;
 /** Seconds between creature trail motes. */
 const TRAIL_EVERY = 0.09;
+/** How much faster than a tick the digger's slide between cells plays (2 = done by mid-tick). */
+const DIGGER_SLIDE = 2;
 /** Ticks of idling before the digger starts tapping its foot. */
 const TAP_AFTER = 40;
 
@@ -596,12 +598,17 @@ export class View {
                     break;
                 }
                 case T.PLAYER: {
+                    // The digger finishes each step early in the tick (DIGGER_SLIDE), so what you see is
+                    // where it is when the next move is decided: let go on arrival and it stops there.
+                    const pa = Math.min(1, a * DIGGER_SLIDE);
+                    const px = this.wx(c - dx[i] * (1 - pa)),
+                        py = this.wy(r - dy[i] * (1 - pa));
                     digger = true;
                     const dg = this.digger.group;
                     dg.visible = true;
                     // Heaving, Cobble turns side-on and leans into the boulder's cell, mitts on the rock.
                     this.lean += ((pushing ? PUSH_LEAN : 0) - this.lean) * (1 - Math.exp(-dt * 10));
-                    dg.position.set(x + g.face * this.lean, y - 0.47, 0.05);
+                    dg.position.set(px + g.face * this.lean, py - 0.47, 0.05);
                     const turn = 1 - Math.exp(-dt * 14);
                     // FACE_L mirrors FACE_R (−π − FACE_R); pushing scales the 3/4 turn toward a profile.
                     const k = pushing ? PUSH_TURN : 1;
@@ -610,7 +617,7 @@ export class View {
                     if (pushing && (this.pushDust -= dt) <= 0) {
                         this.pushDust = 0.22;
                         this.col.setHex(COLORS.dust).multiplyScalar(2.2);
-                        this.effects.burst(x - g.face * 0.25, y - 0.45, this.col, 3, 1.2, 3);
+                        this.effects.burst(px - g.face * 0.25, py - 0.45, this.col, 3, 1.2, 3);
                     }
                     const moving = dx[i] !== 0 || dy[i] !== 0;
                     if (moving) this.diggerDist += (dt * g.pace) / TICK;
@@ -627,11 +634,11 @@ export class View {
                                   ? "tap"
                                   : "idle";
                     this.digger.pose({ dt, t, phase: this.diggerDist * STRIDE, mode, cheer: t - g.gotAt });
-                    this.lamp.position.set(x + g.face * 0.3, y + 0.3, 1.2);
+                    this.lamp.position.set(px + g.face * 0.3, py + 0.3, 1.2);
                     const rockAt = (j: number) =>
                         (cells[j] === T.BOULDER || cells[j] === T.GEM) && (aux[j] & FALL) !== 0;
                     doomed = rockAt(i - w) || (cells[i - w] === T.SPACE && rockAt(i - 2 * w));
-                    this.warn.position.set(x, y + 0.85, 0.3);
+                    this.warn.position.set(px, py + 0.85, 0.3);
                     break;
                 }
             }

@@ -13,7 +13,8 @@
  *   - readInput(): the direction most recently pressed and still held (keys), else the stick,
  *     else a gamepad (left stick or d-pad); snap from Space / Shift, the grab button, or pad A.
  *     A tap shorter than a game tick still counts once (TAP_MS), so quick taps never get lost.
- *     The joypad steps once per flick and only walks when held past STICK_REPEAT_MS.
+ *     The joypad (player/joy.ts) steps once per flick, walks when held past REPEAT_MS, turns
+ *     without restarting that delay, and ignores wobble around the diagonals.
  *   - Bombs: E / X, pad X or the touch ✹ button arm one; the press lasts until the next tick.
  *   - overview(): the whole-cave view is wanted (Tab or pad Y held, the touch ▦ button on).
  *   - pollPads(): edge-detected pad buttons (and the stick as a d-pad) for menus and pause.
@@ -29,10 +30,9 @@
  */
 import nipplejs from "nipplejs";
 import type { Input } from "../core/game";
+import { JoyPad, type Dir } from "./joy";
 
 export const isTouch = matchMedia("(pointer: coarse)").matches;
-
-type Dir = "up" | "down" | "left" | "right";
 
 export const KEYS: Record<string, Dir | "snap"> = {
     ArrowUp: "up",
@@ -53,24 +53,16 @@ let keys: Dir[] = [];
 let snapKey = false;
 /** A bomb press waiting for the next tick (consumeTap clears it). */
 let bombPress = false;
-let stick: Dir | null = null;
-/** When the stick last changed direction: holding repeats only after STICK_REPEAT_MS. */
-let stickAt = 0;
+/** The touch joypad's logic (player/joy.ts): flick steps, hold to walk, no diagonal wobble. */
+const joy = new JoyPad();
 /** Overview (whole-cave view): Tab held, pad Y held, or the touch map button toggled. */
 let overviewKey = false,
     overviewPad = false,
     overviewTouch = false;
 /** Fingers holding the grab button (pointerId). */
 const grabs = new Set<number>();
-/** Joystick dead zone, as a fraction of the stick's throw. */
-const STICK_DEAD = 0.35;
-/** A direction tapped and released within a tick still moves once. */
+/** A key or pad direction tapped and released within a tick still moves once. */
 const TAP_MS = 140;
-/**
- * A flick of the joypad moves exactly one cell (the tap buffer); only a hold this long starts
- * the digger walking, so a thumb can't overshoot into a creature.
- */
-const STICK_REPEAT_MS = 220;
 let tap: Dir | null = null;
 let tapAt = -Infinity;
 
@@ -156,7 +148,7 @@ function setupStick(zone: HTMLElement) {
     new ResizeObserver(() => {
         pad?.destroy();
         pad = undefined;
-        stick = null;
+        joy.clear();
         if (!zone.clientHeight) return;
         pad = nipplejs.create({
             zone,
@@ -165,22 +157,9 @@ function setupStick(zone: HTMLElement) {
             size: zone.clientHeight * 0.9,
             color: { front: "var(--accent)", back: "color-mix(in srgb, var(--ink) 30%, transparent)" },
         });
-        pad.on("move", (e) => {
-            const { x, y } = e.data.vector;
-            const d: Dir | null =
-                Math.hypot(x, y) < STICK_DEAD
-                    ? null
-                    : Math.abs(x) > Math.abs(y)
-                      ? x < 0
-                          ? "left"
-                          : "right"
-                      : y > 0
-                        ? "up"
-                        : "down";
-            if (d && d !== stick) (press(d), (stickAt = performance.now()));
-            stick = d;
-        });
-        pad.on("end", () => (stick = null));
+        // nipplejs's vector has y up (it negates screen y), as joyDirection expects.
+        pad.on("move", (e) => joy.move(e.data.vector.x, e.data.vector.y, performance.now()));
+        pad.on("end", () => joy.release());
     }).observe(zone);
 }
 
@@ -188,7 +167,7 @@ export function clearInput() {
     keys = [];
     snapKey = false;
     grabs.clear();
-    stick = null;
+    joy.clear();
     tap = null;
     bombPress = false;
     overviewKey = overviewPad = overviewTouch = false;
@@ -236,8 +215,7 @@ export function pollPads(): { dir: Dir | null; snap: boolean } {
 export function readInput(): Input {
     const pad = pollPads();
     const now = performance.now();
-    const held = stick && now - stickAt >= STICK_REPEAT_MS ? stick : null;
-    const dir = keys[keys.length - 1] ?? held ?? pad.dir ?? (now - tapAt < TAP_MS ? tap : null);
+    const dir = keys[keys.length - 1] ?? joy.sample(now) ?? pad.dir ?? (now - tapAt < TAP_MS ? tap : null);
     const out: Input = {
         up: false,
         down: false,
@@ -256,5 +234,6 @@ export const overview = () => overviewKey || overviewPad || overviewTouch;
 /** The game consumed a tick: a buffered tap has been used. */
 export function consumeTap() {
     tapAt = -Infinity;
+    joy.ticked();
     bombPress = false;
 }
