@@ -6,12 +6,13 @@
  *   score), Cave select, and show the best score.
  *
  * Operations
- *   - save: the loaded state { best, reached, seenHelp, skill, caves }, merged over defaults so
+ *   - save: the loaded state { best, reached, seenHelp, skill, caves, daily, rushBest, name }, merged over defaults so
  *     new fields never break an old save. caves holds each cleared cave's best points and stars.
  *   - recordCave(n, result) / setSkill(skill): per-cave bests; the difficulty setting.
  *   - recordDaily(day, score) / recordRush(gems): the daily cave's best today; the gem rush record.
  *   - saveReplay(n, replay) / loadReplay(n): each cave's best run, under "bd-replays" with a version.
  *   - record(score, n): raises best and reached; writes only when something changed.
+ *   - setName(name): the name last signed on the online high-score board (db/scores.ts).
  *   - markHelpSeen(): first-run How to play is shown once.
  *
  * Highlights
@@ -35,6 +36,8 @@ export interface Save {
     /** Today's daily cave (UTC day number) and its best score; the gem rush record. */
     daily: { day: number; best: number };
     rushBest: number;
+    /** The name last signed on the online high-score board. */
+    name: string;
 }
 
 /** A recorded run of one cave (core/replay.ts). */
@@ -62,6 +65,7 @@ function load(): Save {
         caves: {},
         daily: { day: 0, best: 0 },
         rushBest: 0,
+        name: "",
     };
     try {
         return { ...base, ...JSON.parse(localStorage.getItem(KEY) || "{}") };
@@ -131,6 +135,11 @@ export function saveReplay(n: number, rep: Replay) {
 
 export function setSkill(skill: Skill) {
     save.skill = skill;
+    write();
+}
+
+export function setName(name: string) {
+    save.name = name;
     write();
 }
 

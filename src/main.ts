@@ -14,8 +14,11 @@
  *     (capped at 1.5 s), then show the main menu. step() lights the splash's gem pips, names the
  *     stage, and yields two frames so it paints.
  *   - showMenu(): Play shared cave (for a #cave= link), Continue, New game, Daily cave, Gem rush,
- *     Cave select (stars, bests, and ▶ to watch a cave's best run), Cave editor, Difficulty,
- *     How to play, Sound.
+ *     Cave select (stars, bests, and ▶ to watch a cave's best run), Cave editor, High scores,
+ *     Difficulty, How to play, Sound.
+ *   - highScores() / offerScore(g): the online board (db/scores.ts, schema bedrock_dash): a menu
+ *     sheet (a note when the build has no Supabase settings), and after a classic game over that
+ *     makes the top ten, a name prompt that signs it.
  *   - Runs (`Run`): classic (cave after cave), daily (today's cave), rush (gem rush), custom (an
  *     editor or shared cave) and replay (a recorded best run, fed tick by tick).
  *   - onEvent(g, e, c, r, strength): effects for any game (attract included); for the live run
@@ -51,8 +54,10 @@ import {
     recordRush,
     save,
     saveReplay,
+    setName,
     setSkill,
 } from "./core/save";
+import { NAME_MAX, scoreboard, type ScoreRow } from "./db/scores";
 import { isMuted, setMusicIntensity, sfx, suspendAudio, toggleMute, unlock } from "./fx/audio";
 import {
     clearInput,
@@ -77,6 +82,7 @@ import { caveFromCode, openEditor } from "./ui/editor";
 import {
     caveSelectBody,
     closeSheet,
+    esc,
     hideIntro,
     howToBody,
     menuBack,
@@ -281,6 +287,7 @@ function showMenu() {
         },
         { label: "Cave select", disabled: save.reached === 0, action: caveSelect },
         { label: "Cave editor", action: editor },
+        { label: "High scores", action: () => highScores() },
         {
             label: `Difficulty: ${SKILL_NAME[save.skill]}`,
             action: () => (setSkill(SKILL_ORDER[(SKILL_ORDER.indexOf(save.skill) + 1) % 3]), showMenu()),
@@ -309,6 +316,83 @@ function caveSelect() {
         ),
         actions: [{ label: "Back", kbd: "Esc", action: closeSheet }],
     });
+}
+
+/** The online board (classic runs only: daily, rush and custom scores don't compare). */
+const board = scoreboard("bedrock_dash");
+
+function scoresBody(rows: ScoreRow[], mine?: ScoreRow) {
+    if (!rows.length) return `<p class="cr-note">No scores yet. Be the first on the board.</p>`;
+    const li = (r: ScoreRow) =>
+        `<li${r === mine ? ` class="mine"` : ""}><span>${esc(r.username)}</span><em>${esc(r.level_reached ?? "")}</em><b>${r.score}</b></li>`;
+    return `<ol class="scores">${rows.map(li).join("")}</ol>`;
+}
+
+/** The board as a sheet; `then` runs on Back (the game-over panel gets its focus back). */
+async function highScores(then?: () => void, mine?: { username: string; score: number }) {
+    const back = () => (closeSheet(), then?.());
+    const open = (body: string) =>
+        showSheet({
+            title: "High scores",
+            body,
+            actions: [{ label: "Back", primary: true, kbd: "Esc", action: back }],
+            onBack: back,
+        });
+    if (!board.enabled)
+        return open(
+            `<p class="cr-note">Online high scores aren't available in this version. Your best is ${save.best}.</p>`
+        );
+    open(`<p class="cr-note">Loading&hellip;</p>`);
+    try {
+        const rows = await board.top();
+        const hit = mine && rows.find((r) => r.username === mine.username && r.score === mine.score);
+        if (sheetOpen()) open(scoresBody(rows, hit));
+    } catch (err) {
+        console.warn(err);
+        if (sheetOpen()) open(`<p class="cr-note">The high-score table can't be reached right now.</p>`);
+    }
+}
+
+/** At a classic game over: if the score makes the board, ask for a name, send it and show the board. */
+async function offerScore(g: Game) {
+    let rows: ScoreRow[];
+    try {
+        rows = await board.top();
+    } catch (err) {
+        return console.warn(err);
+    }
+    if (game !== g || !board.qualifies(g.score, rows) || sheetOpen()) return;
+    const refocus = () => showPause("over");
+    const form = document.createElement("form");
+    form.className = "name-form";
+    form.innerHTML = `<p class="cr-note">Score ${g.score} makes the top ${board.limit}. Sign the board, digger.</p>
+<label for="hs-name">Your name</label>
+<input id="hs-name" name="name" maxlength="${NAME_MAX}" autocomplete="nickname" spellcheck="false" required />`;
+    const input = form.querySelector("input")!;
+    input.value = save.name;
+    const send = async () => {
+        const name = input.value.trim();
+        if (!name) return input.focus();
+        setName(name);
+        try {
+            await board.submit(name, g.score, `Cave ${g.n + 1}`);
+        } catch (err) {
+            console.warn(err);
+        }
+        if (sheetOpen()) highScores(refocus, { username: name.slice(0, NAME_MAX), score: g.score });
+    };
+    form.addEventListener("submit", (e) => (e.preventDefault(), send()));
+    showSheet({
+        title: "New high score",
+        body: form,
+        actions: [
+            { label: "Submit", kbd: "Enter", primary: true, action: send },
+            { label: "Skip", kbd: "Esc", action: () => (closeSheet(), refocus()) },
+        ],
+        onBack: () => (closeSheet(), refocus()),
+    });
+    input.focus({ preventScroll: true });
+    input.select();
 }
 
 /** Watch cave n's best recorded run. */
@@ -460,6 +544,7 @@ function onEvent(g: Game, e: GameEvent, c: number, r: number, strength = 0) {
         if (run.kind === "classic") record(g.score, g.n);
         if (run.kind === "rush") recordRush(g.got);
         showPause("over");
+        if (run.kind === "classic" && board.enabled) offerScore(g);
     }
 }
 
@@ -675,6 +760,8 @@ function wireEvents() {
             if (game && game.phase !== "over") togglePause();
             return;
         }
+        // Typing a name on the high-score board: letters and arrows are text, not commands.
+        if (e.target instanceof HTMLInputElement) return;
         if (e.code === "KeyM") {
             toggleMute();
             if (game && paused) showPause($("#pause").dataset.kind as "pause" | "over");

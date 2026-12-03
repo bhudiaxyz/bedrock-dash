@@ -16,7 +16,7 @@ The game is a homage to _Boulder Dash_ (Peter Liepa and Chris Gray, First Star S
 - **A gentle start.** Hunters arrive in cave 2, gem bugs in cave 3, amoeba in cave 4 and magic walls in cave 6. Difficulty steps up every five caves, from Topsoil to Bedrock at cave 50.
 - **Bonus intermissions.** Every fifth cave is a small bonus round: dying there costs nothing, and finishing it earns a life.
 - **New tricks as you go deeper.** Bombs to pick up and drop (cave 8), keys for locked gem vaults (11), conveyors (13), slime that rocks seep through (16), walls that grow into any gap (19) and rising floods (22).
-- **More ways to play.** A **daily cave** (the same proven cave for everyone, all day), **gem rush** (collect all you can in 60 seconds), **replays** of your best run of every cave (▶ in Cave select), and a **cave editor**: draw a cave, let the bot check it can be finished, play it, and share it as a link. Behind the menu, the attract mode plays the bot's own runs.
+- **More ways to play.** A **daily cave** (the same proven cave for everyone, all day), **gem rush** (collect all you can in 60 seconds), **replays** of your best run of every cave (▶ in Cave select), and a **cave editor**: draw a cave, let the bot check it can be finished, play it, and share it as a link. An online **high-score board** takes your name when a game makes the top ten. Behind the menu, the attract mode plays the bot's own runs.
 - **Forgiving where it counts.** A red "!" and a beep warn you when a rock is coming down on you; on Easy your first death in a cave rewinds a few seconds instead.
 - **Voxel everything.** Cobble and all ten creatures are rigged voxel models that walk, waddle, scuttle, flutter, dart and sting, with new species turning up as you go deeper (the last at cave 41). Cobble heaves at boulders, hacks through dirt with the pick, taps a foot when kept waiting, and hops with a grin at every gem. Dug dirt crumbles into voxel chunks and leaves broken edges; boulders roll as they move and land with a jolt that grows with the drop; explosions throw wreckage and leave nearby brick cracked; a death freezes for a beat with a white flash. Collected gems fly up to the counter, creatures flinch when you or a falling rock come near, light rises from the open exit, glow-worms shine on the back wall, and the earth gets darker and richer the deeper you go. The cut gems tumble slowly and glow, fireflies leave embers, the amoeba bubbles, and Cobble's lantern flickers in the tunnels while undug earth sits in shadow. Every cave paints its own surfaces in colours from the 8-bit palette: a mix of three of ten dirt styles (loam, pebbly, clay, gravel, rooty, sandy, mossy, crystalline, shale, cracked), one of three brick bonds and three steel plates, its own back wall and gem colour. Even the title screen's emblem is voxels: a boulder teetering over a spinning gem.
 - **Synthesised sound and music.** Every effect and an original chiptune are generated live with WebAudio, and the tune speeds up as the clock runs down. There are no audio files.
@@ -43,6 +43,8 @@ npm run dev     # http://localhost:5211/bedrock-dash/
 npm run build   # typecheck + production build into dist/
 npm run check   # headless asserts over the rules, the generator and the GPU tiers
 ```
+
+For the online high scores, put `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env.local` (see `.env.example`); without them the game plays offline.
 
 Setup, architecture and all technical detail are in [CONTRIBUTING.md](CONTRIBUTING.md).
 

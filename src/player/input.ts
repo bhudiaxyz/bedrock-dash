@@ -104,6 +104,8 @@ function syncButtons() {
 
 export function setupInput() {
     addEventListener("keydown", (e) => {
+        // A text field (the high-score name) gets its keys untouched.
+        if (e.target instanceof HTMLInputElement) return;
         if (e.code === "Tab" && document.body.classList.contains("playing")) {
             e.preventDefault();
             overviewKey = true;
