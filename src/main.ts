@@ -375,7 +375,7 @@ async function offerScore(g: Game) {
         if (!name) return input.focus();
         setName(name);
         try {
-            await board.submit(name, g.score, `Cave ${g.n + 1}`);
+            await board.submit(name, g.score, `Cave ${g.n + 1} · ${g.cave.name}`);
         } catch (err) {
             console.warn(err);
         }

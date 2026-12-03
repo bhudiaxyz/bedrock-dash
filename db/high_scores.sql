@@ -15,11 +15,16 @@ create table if not exists bedrock_dash.high_scores (
     id bigint generated always as identity primary key,
     username text not null check (char_length(username) between 1 and 16 and username = btrim(username)),
     score integer not null check (score >= 0),
-    level_reached text check (char_length(level_reached) <= 32),
+    level_reached text check (char_length(level_reached) <= 64),
     played_at timestamptz not null default now()
 );
 -- Boards made before level_reached existed.
-alter table bedrock_dash.high_scores add column if not exists level_reached text check (char_length(level_reached) <= 32);
+alter table bedrock_dash.high_scores add column if not exists level_reached text;
+-- The length limit (64; boards made earlier had 32): replaced by name, so a rerun is harmless.
+-- high_scores_level_reached_check is the name Postgres gave the column check above.
+alter table bedrock_dash.high_scores drop constraint if exists high_scores_level_reached_check;
+alter table bedrock_dash.high_scores add constraint high_scores_level_reached_check
+    check (char_length(level_reached) <= 64);
 
 -- Tables have no order of their own: this index serves `order=score.desc,played_at.asc`
 -- (ties go to whoever got there first).
