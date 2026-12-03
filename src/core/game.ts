@@ -9,6 +9,7 @@
  *   - new Game(n, { demo, skill, cave }): starts at cave n (0-based; `cave` overrides it, for the
  *     solver). Demo games (the title screen's attract mode) run the cave with no digger and no
  *     clock. `skill` (SKILLS) sets the quota share (`need`), the clock and starting lives.
+ *   - hurry(): a fresh press with the digger standing runs the next tick at once (no start lag).
  *   - update(dt, input): accumulates real time × pace and runs fixed ticks (TICK, 8 Hz at pace 1:
  *     one cell a tick).
  *   - tick: one scan of every cell, top row to bottom, left to right (the classic order). A cell
@@ -291,6 +292,15 @@ export class Game {
         this.ticks = 0;
         this.phase = "play";
         this.acc = 0;
+    }
+
+    /**
+     * A fresh press while the digger stands still: run the next tick at once instead of waiting
+     * up to a whole tick, so the first step starts the moment you press. It only shifts when the
+     * next tick happens; ticks stay the unit of play, so replays and the solver are unaffected.
+     */
+    hurry() {
+        if (this.alive && this.phase === "play" && this.idle > 0) this.acc = Math.max(this.acc, TICK);
     }
 
     /** Run the ticks real time `dt` allows. `input` may be a function, asked once per tick (replays). */

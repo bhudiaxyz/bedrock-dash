@@ -230,12 +230,26 @@ kbd {
         border-color: var(--bev-lo) var(--bev-hi) var(--bev-hi) var(--bev-lo);
     }
     /* nipplejs draws the four-way joypad inside this zone. */
+    /* The joypad floats: its centre is wherever the thumb lands in this zone (player/input.ts), so
+       the zone is generous, and a faint ring shows the natural place to rest a thumb. */
     #t-stick {
         position: fixed;
-        left: calc(16px + env(safe-area-inset-left));
-        bottom: calc(16px + var(--safe-b));
-        width: calc(var(--btn) * 1.6);
-        height: calc(var(--btn) * 1.6);
+        left: calc(8px + env(safe-area-inset-left));
+        bottom: calc(8px + var(--safe-b));
+        width: calc(var(--btn) * 2.4);
+        height: calc(var(--btn) * 1.6 + 16px);
+    }
+    #t-stick::before {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: calc(var(--btn) * 1.1);
+        aspect-ratio: 1;
+        transform: translate(-50%, -50%);
+        border-radius: 50%;
+        border: 2px dashed color-mix(in srgb, var(--ink) 22%, transparent);
+        pointer-events: none;
     }
     #touch [data-k="snap"] {
         right: calc(16px + env(safe-area-inset-right));
@@ -282,6 +296,11 @@ kbd {
 @media (pointer: coarse) and (orientation: landscape) {
     :root {
         --btn: clamp(52px, 13vmin, 84px);
+    }
+    /* Landscape: the joypad zone fills the height of the left gutter. */
+    #t-stick {
+        width: calc(var(--btn) * 1.6 + 16px);
+        height: min(70vh, calc(var(--btn) * 3));
     }
     body.playing {
         --side: calc(var(--btn) * 1.6 + 32px + env(safe-area-inset-left));

@@ -56,6 +56,7 @@ import { isMuted, setMusicIntensity, sfx, suspendAudio, toggleMute, unlock } fro
 import {
     clearInput,
     consumeTap,
+    freshPress,
     HELP,
     isTouch,
     overview,
@@ -614,6 +615,7 @@ function frame(now: number) {
         if (!paused) {
             const ticks = game.ticks;
             const inp = liveInput();
+            if (!held && run.kind !== "replay" && freshPress()) game.hurry();
             if (!held) game.update(dt, inp);
             if (game.ticks !== ticks) consumeTap();
         } else pollPads();

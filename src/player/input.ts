@@ -13,8 +13,11 @@
  *   - readInput(): the direction most recently pressed and still held (keys), else the stick,
  *     else a gamepad (left stick or d-pad); snap from Space / Shift, the grab button, or pad A.
  *     A tap shorter than a game tick still counts once (TAP_MS), so quick taps never get lost.
- *     The joypad (player/joy.ts) steps once per flick, walks when held past REPEAT_MS, turns
- *     without restarting that delay, and ignores wobble around the diagonals.
+ *     The joypad (player/joy.ts) floats (its centre is where the thumb lands), steps once per
+ *     flick, walks when held through a tick, turns at once, and ignores diagonal wobble and the
+ *     roll of a lifting thumb.
+ *   - freshPress(): a press no tick has used yet (main.ts: Game.hurry, so a standing digger
+ *     starts at once).
  *   - Bombs: E / X, pad X or the touch ✹ button arm one; the press lasts until the next tick.
  *   - overview(): the whole-cave view is wanted (Tab or pad Y held, the touch ▦ button on).
  *   - pollPads(): edge-detected pad buttons (and the stick as a d-pad) for menus and pause.
@@ -65,6 +68,8 @@ const grabs = new Set<number>();
 const TAP_MS = 140;
 let tap: Dir | null = null;
 let tapAt = -Infinity;
+/** A key or pad direction pressed that no tick has seen yet (see freshPress). */
+let freshKey = false;
 
 const KEY_HELP = [
     ["← ↑ → ↓ · W A S D", "Move and dig"],
@@ -91,7 +96,7 @@ export function setPadHandler(fn: typeof onPadButton) {
     onPadButton = fn;
 }
 
-const press = (d: Dir) => ((tap = d), (tapAt = performance.now()));
+const press = (d: Dir) => ((tap = d), (tapAt = performance.now()), (freshKey = true));
 
 function syncButtons() {
     document.querySelector("#touch [data-k=snap]")?.classList.toggle("on", grabs.size > 0);
@@ -150,16 +155,17 @@ function setupStick(zone: HTMLElement) {
         pad = undefined;
         joy.clear();
         if (!zone.clientHeight) return;
+        // Dynamic: the stick's centre is wherever the thumb lands in the zone. A fixed centre read
+        // an off-centre touch as an instant push toward it (a stray first step on real phones).
         pad = nipplejs.create({
             zone,
-            mode: "static",
-            position: { left: "50%", top: "50%" },
-            size: zone.clientHeight * 0.9,
+            mode: "dynamic",
+            size: Math.min(zone.clientWidth, zone.clientHeight) * 0.8,
             color: { front: "var(--accent)", back: "color-mix(in srgb, var(--ink) 30%, transparent)" },
         });
         // nipplejs's vector has y up (it negates screen y), as joyDirection expects.
         pad.on("move", (e) => joy.move(e.data.vector.x, e.data.vector.y, performance.now()));
-        pad.on("end", () => joy.release());
+        pad.on("end", () => joy.release(performance.now()));
     }).observe(zone);
 }
 
@@ -215,7 +221,7 @@ export function pollPads(): { dir: Dir | null; snap: boolean } {
 export function readInput(): Input {
     const pad = pollPads();
     const now = performance.now();
-    const dir = keys[keys.length - 1] ?? joy.sample(now) ?? pad.dir ?? (now - tapAt < TAP_MS ? tap : null);
+    const dir = keys[keys.length - 1] ?? joy.sample() ?? pad.dir ?? (now - tapAt < TAP_MS ? tap : null);
     const out: Input = {
         up: false,
         down: false,
@@ -228,12 +234,16 @@ export function readInput(): Input {
     return out;
 }
 
+/** A direction pressed (joypad, key or pad) that no tick has used yet: main.ts starts a standing digger at once. */
+export const freshPress = () => joy.fresh || freshKey;
+
 /** Whether the player is asking to see the whole cave. */
 export const overview = () => overviewKey || overviewPad || overviewTouch;
 
 /** The game consumed a tick: a buffered tap has been used. */
 export function consumeTap() {
     tapAt = -Infinity;
+    freshKey = false;
     joy.ticked();
     bombPress = false;
 }

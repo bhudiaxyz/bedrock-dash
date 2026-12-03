@@ -18,7 +18,8 @@
  *      out into game over; intermission deaths are free; extra life every 500; pace scales game time; landings report the drop; difficulty settings and
  *      stars; bombs, keys and doors, slime, conveyors, growing walls and the flood; trace packing
  *      and an exact replay of a solver run; Easy's rewind; gem rush and single-cave mode.
- *   3b. The touch joypad (player/joy.ts): throw and angle hysteresis, flick steps, hold to walk.
+ *   3b. The touch joypad (player/joy.ts): throw and angle hysteresis, flick steps, walking from
+ *      the second tick, instant turns, the lifting thumb ignored; Game.hurry starts a standing digger at once.
  *   4. Voxel characters: the face builder emits only air-facing faces; the creature roster has
  *      unique ids, every species builds, none appears early, and each is met soon after its debut.
  *   5. GPU tiers on real devices' renderer strings, and the governor.
@@ -44,7 +45,7 @@ import {
     type Input,
 } from "../src/core/game";
 import { decode, pack, unpack } from "../src/core/replay";
-import { joyDirection, JoyPad, REPEAT_MS } from "../src/player/joy";
+import { joyDirection, JoyPad } from "../src/player/joy";
 import { difficulty, isIntermission, MAX_DIFFICULTY_AT, MECHANICS, type Difficulty } from "../src/core/difficulty";
 import { CREATURES, creatureFor, voxelFaces } from "../src/render/characters";
 import { classifyGpu, Governor, type Tier } from "../src/render/tier";
@@ -393,6 +394,18 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     assert.equal(one.phase, "over", "a single cave ends the run");
 }
 {
+    // hurry(): a fresh press with the digger standing runs the next tick at once.
+    const { g } = lab(["WWWWW", "WP..W", "WWWWW"]);
+    g.tick(none); // standing: idle
+    const t0 = g.ticks;
+    g.hurry();
+    g.update(0.001, go("right"));
+    assert.ok(g.ticks === t0 + 1 && g.pc === 2, "the step starts the moment it's pressed");
+    g.hurry();
+    g.update(0.001, go("right"));
+    assert.equal(g.ticks, t0 + 1, "but a walking digger keeps the tick rhythm");
+}
+{
     // Pace scales game time: at 0.75, one real second runs six ticks, not eight.
     const g = new Game(0);
     g.load(0, parseCave(["WWWWW", "WP..W", "WWWWW"]));
@@ -418,17 +431,22 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     assert.equal(joyDirection(-0.8, 0.1, "right"), "left", "reversing on the same axis is immediate");
     const j = new JoyPad();
     j.move(1, 0, 0);
-    j.release();
-    assert.equal(j.sample(150), "right", "a flick released before the tick still steps");
+    assert.ok(j.fresh, "a press is fresh until a tick takes it");
+    j.release(80);
+    assert.equal(j.sample(), "right", "a flick released before the tick still steps");
     j.ticked();
-    assert.equal(j.sample(160), null, "exactly once");
+    assert.ok(!j.fresh && j.sample() === null, "exactly once");
     j.move(0, 1, 1000);
-    assert.equal(j.sample(1050), "up", "a hold steps at once...");
+    assert.equal(j.sample(), "up", "a hold steps at once...");
     j.ticked();
-    assert.equal(j.sample(1100), null, "...waits...");
-    assert.equal(j.sample(1000 + REPEAT_MS), "up", "...then walks");
+    assert.equal(j.sample(), "up", "...and still held at the next tick, walks: no stumble");
+    j.ticked();
     j.move(1, 0, 1400);
-    assert.equal(j.sample(1401), "right", "turning while walking needs no new delay");
+    assert.equal(j.sample(), "right", "turning while walking takes effect at once");
+    j.ticked();
+    j.move(0, -1, 1600);
+    j.release(1650);
+    assert.equal(j.sample(), null, "a turn just before the thumb lifts is the thumb rolling off: dropped");
 }
 
 // 4. Voxel characters: only faces exposed to air are emitted, glow voxels go to their own set.
