@@ -11,6 +11,8 @@
  *     DOM writes still cost a style recalculation every frame on phones.
  *   - message(text, ms): a fading status line (exit open, extra life, out of time).
  *
+ *   - The touch bomb button is shown only while a bomb is carried, with the count as a badge.
+ *
  * Highlights
  *   - The gem counter turns to a flashing "exit open" once the quota is met; the clock turns red
  *     and blinks under ten seconds.
@@ -54,6 +56,15 @@ export function drawHud(g: Game, best: number, kind = "classic") {
     put("h-score", String(g.score).padStart(6, "0"));
     put("h-best", String(Math.max(best, g.score)).padStart(6, "0"));
     put("h-lives", String(Math.max(0, g.lives)));
+    // The touch bomb button: shown only while a bomb is carried, its count as a badge; pulsing when armed.
+    const bombs = `${g.bombs}${g.armed >= 0 ? "a" : ""}`;
+    if (last.get("touch-bomb") !== bombs) {
+        last.set("touch-bomb", bombs);
+        const btn = document.querySelector<HTMLElement>("#touch [data-k=bomb]")!;
+        btn.hidden = g.bombs === 0;
+        btn.dataset.count = String(g.bombs);
+        btn.classList.toggle("armed", g.armed >= 0);
+    }
     flag("open", g.exitOpen);
     flag("low-time", g.phase === "play" && g.alive && g.time < 10);
 }
