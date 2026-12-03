@@ -11,6 +11,8 @@
  *     returns only the faces exposed to air, split into lit and glowing sets. Each voxel gets a
  *     small brightness jitter so the cubes read individually. Pure, no DOM.
  *   - voxelGeometry(boxes): the same as one merged BufferGeometry (boulders, props).
+ *   - micro(boxes, offset): half-size voxel detail on a part (lens glints, rivets, laces, buttons,
+ *     the pick's worn edge, the lantern cage; creatures' antennae, fangs, stings and shimmer).
  *   - diggerModel(): Cobble, the digger: a hooded aviator cap with glowing goggles, a quilted
  *     teal coat, chunky boots and big mitts, a pickaxe in hand and a lantern swinging from the
  *     pack. Poses: idle (looks about), tap (pick on the shoulder, foot tapping), walk (a waddle),
@@ -147,6 +149,27 @@ function part(boxes: Box[], offset: number[], at: number[], extra: THREE.MeshSta
     return joint;
 }
 
+/**
+ * Micro-voxels: half-size detail (glints, rivets, antennae, laces) on a part. `boxes` are in
+ * half-voxels in the part's own frame doubled (a part box at x = 3 is micro x = 6), and `offset`
+ * is the part's offset (voxels), so the detail sits exactly on the macro voxels it decorates.
+ * Added to the part's joint, it moves with it.
+ */
+function micro(boxes: Box[], offset: number[]) {
+    const g = new THREE.Group();
+    const { solid, glow } = voxelFaces(boxes);
+    for (const [f, mat] of [
+        [solid, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.2 })],
+        [glow, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })],
+    ] as const) {
+        if (!f.pos.length) continue;
+        const m = new THREE.Mesh(geometry(f).scale(0.5, 0.5, 0.5), mat);
+        m.position.set(offset[0] * VOX, offset[1] * VOX, offset[2] * VOX);
+        g.add(m);
+    }
+    return g;
+}
+
 /** Ease rotation / position channels toward a target; k is the frame's blend (0 = frozen, 1 = snap). */
 const to = (v: THREE.Vector3 | THREE.Euler, axis: "x" | "y" | "z", target: number, k: number) =>
     (v[axis] += (target - v[axis]) * k);
@@ -191,7 +214,21 @@ export function diggerModel(): Character {
         [0, 1, 0, 3, 1, 2, shade(boots, 1.5)],
         [0, 2, 0, 2, 3, 2, quilt],
     ];
-    const legs = [-1.1, 1.1].map((z) => part(legBoxes, [-1, -5, -1], [0, 5, z]));
+    const legs = [-1.1, 1.1].map((z) => {
+        const l = part(legBoxes, [-1, -5, -1], [0, 5, z]);
+        // Micro: pale laces across the boot's front, and a welt along the sole.
+        l.add(
+            micro(
+                [
+                    [6, 2, 1, 1, 1, 2, 0xf0e0c0],
+                    [5, 3, 1, 1, 1, 2, 0xf0e0c0],
+                    [-2, 0, 0, 8, 1, 4, 0x1a120a],
+                ],
+                [-1, -5, -1]
+            )
+        );
+        return l;
+    });
     // A quilted coat with a belt, a pocket and a pack on the back.
     const torso = part(
         [
@@ -253,7 +290,23 @@ export function diggerModel(): Character {
         [0, 0, -0.5],
         [-3, -1, 2]
     );
-    head.add(tail, mouth, grin);
+    head.add(
+        tail,
+        mouth,
+        grin,
+        // Micro: a bright glint on each goggle lens, and rivets on the brass strap.
+        micro(
+            [
+                [14, 9, 0, 1, 1, 1, 0xffffff, 2.6],
+                [14, 9, 6, 1, 1, 1, 0xffffff, 2.6],
+                [2, 9, -3, 1, 1, 1, 0xf0d080],
+                [6, 9, -3, 1, 1, 1, 0xf0d080],
+                [2, 9, 14, 1, 1, 1, 0xf0d080],
+                [6, 9, 14, 1, 1, 1, 0xf0d080],
+            ],
+            [-2.5, 0, -2.5]
+        )
+    );
     // Arms ending in big mitts. The near arm carries the pickaxe.
     const armBoxes: Box[] = [
         [0, 1, 0, 2, 3, 1, coat],
@@ -272,6 +325,8 @@ export function diggerModel(): Character {
         [0, -3, 0.5],
         { metalness: 0.6, roughness: 0.4 }
     );
+    // Micro: a bright, freshly worn edge along the top of the pick head.
+    pick.add(micro([[-6, 16, 0, 14, 1, 2, 0xe8eef8]], [-0.5, 0, -0.5]));
     arms[1].add(pick);
     // A lantern hanging off the pack, swinging as Cobble moves.
     const lamp = part(
@@ -282,6 +337,25 @@ export function diggerModel(): Character {
         ],
         [-1, 0, -1],
         [-5, 4, 0]
+    );
+    // Micro: brass coat buttons down the front, and the lantern's cage bars over its glow.
+    torso.add(
+        micro(
+            [
+                [10, 5, 4, 1, 1, 1, brass],
+                [10, 8, 4, 1, 1, 1, brass],
+            ],
+            [-2.5, 0, -2]
+        )
+    );
+    lamp.add(
+        micro(
+            [
+                [4, -4, 1, 1, 3, 1, 0x2a2a30],
+                [4, -4, 3, 1, 3, 1, 0x2a2a30],
+            ],
+            [-1, 0, -1]
+        )
     );
     torso.add(head, ...arms, lamp);
     root.add(torso, ...legs);
@@ -417,6 +491,18 @@ function firefly(c: number): Character {
         (side) => [[-2, 0, side > 0 ? 0 : -4, 4, 1, 4, 0xd8f0ff]],
         (side) => [0, 6.5, side * 1]
     );
+    // Micro: feelers with glowing tips.
+    body.add(
+        micro(
+            [
+                [10, 4, 2, 1, 3, 1, 0x2a2a20],
+                [10, 4, 5, 1, 3, 1, 0x2a2a20],
+                [11, 7, 2, 1, 1, 1, 0xf0ff6a, 2.2],
+                [11, 7, 5, 1, 1, 1, 0xf0ff6a, 2.2],
+            ],
+            [-1, 0, -2]
+        )
+    );
     const group = new THREE.Group();
     group.add(body, ...wings);
     return {
@@ -472,6 +558,19 @@ function hornet(c: number): Character {
             ],
             [-0.5, 0, -0.5],
             [0, 3, side * 1.2]
+        )
+    );
+    // Micro: longer feelers, and a hot tip on the sting.
+    body.add(
+        micro(
+            [
+                [7, 8, 0, 1, 2, 1, 0x1a1410],
+                [8, 10, 0, 1, 1, 1, 0x1a1410],
+                [7, 8, 5, 1, 2, 1, 0x1a1410],
+                [8, 10, 5, 1, 1, 1, 0x1a1410],
+                [-13, 2, 2, 1, 1, 1, 0xff6a3a, 2.5],
+            ],
+            [0, 0, -1.5]
         )
     );
     const group = new THREE.Group();
@@ -543,6 +642,17 @@ function scorpion(c: number): Character {
         })
     );
     body.add(...claws);
+    // Micro: glints on the armoured back.
+    body.add(
+        micro(
+            [
+                [0, 6, 2, 1, 1, 1, shade(c, 1.6)],
+                [3, 6, 6, 1, 1, 1, shade(c, 1.6)],
+                [6, 6, 3, 1, 1, 1, shade(c, 1.6)],
+            ],
+            [0, 0, -2.5]
+        )
+    );
     const group = new THREE.Group();
     group.add(body, ...legs);
     return {
@@ -584,6 +694,18 @@ function butterfly(c: number): Character {
         ];
     };
     const wings = [-1, 1].map((side) => part(wing(side), [0, 0, 0], [0, 4.5, side * 0.5]));
+    // Micro: club-tipped antennae.
+    torso.add(
+        micro(
+            [
+                [7, 6, 0, 1, 3, 1, 0x2a1a30],
+                [8, 9, 0, 2, 1, 1, 0x2a1a30],
+                [7, 6, 1, 1, 3, 1, 0x2a1a30],
+                [8, 9, 1, 2, 1, 1, 0x2a1a30],
+            ],
+            [0, 0, -0.5]
+        )
+    );
     const group = new THREE.Group();
     group.add(torso, ...wings);
     return {
@@ -631,6 +753,19 @@ function jewelBeetle(c: number): Character {
             return l;
         })
     );
+    // Micro: bright specks of shimmer on the polished shell.
+    shell.add(
+        micro(
+            [
+                [-2, 6, 3, 1, 1, 1, 0xffffff, 1.5],
+                [2, 6, 7, 1, 1, 1, 0xffffff, 1.3],
+                [4, 6, 4, 1, 1, 1, shade(c, 1.9)],
+                [6, 6, 8, 1, 1, 1, shade(c, 1.9)],
+                [0, 6, 9, 1, 1, 1, shade(c, 1.9)],
+            ],
+            [0, 0, -3]
+        )
+    );
     const group = new THREE.Group();
     group.add(shell, ...legs);
     return {
@@ -671,6 +806,18 @@ function lunaMoth(c: number): Character {
         ];
     };
     const wings = [-1, 1].map((side) => part(wing(side), [0, 0, 0], [0, 5, side]));
+    // Micro: feathery antennae.
+    torso.add(
+        micro(
+            [
+                [7, 6, 0, 1, 3, 1, 0xd0a060],
+                [8, 7, 0, 1, 1, 1, 0xd0a060],
+                [7, 6, 3, 1, 3, 1, 0xd0a060],
+                [8, 7, 3, 1, 1, 1, 0xd0a060],
+            ],
+            [0, 0, -1]
+        )
+    );
     const group = new THREE.Group();
     group.add(torso, ...wings);
     return {
@@ -728,6 +875,18 @@ function caveSpider(c: number): Character {
             return l;
         })
     );
+    // Micro: pale fangs, and a glint on the eyes.
+    body.add(
+        micro(
+            [
+                [6, -1, 3, 1, 2, 1, 0xe0d8c0],
+                [6, -1, 5, 1, 2, 1, 0xe0d8c0],
+                [7, 3, 2, 1, 1, 1, 0xffffff, 2],
+                [7, 3, 6, 1, 1, 1, 0xffffff, 2],
+            ],
+            [0, 0, -2.5]
+        )
+    );
     const group = new THREE.Group();
     group.add(body, ...legs);
     return {
@@ -776,6 +935,18 @@ function centipede(c: number): Character {
         [-1.5, 0, -2],
         [4, 0.5, 0],
         { roughness: 0.4 }
+    );
+    // Micro: long feelers off the head.
+    head.add(
+        micro(
+            [
+                [7, 10, -2, 1, 2, 1, shade(c, 0.5)],
+                [8, 12, -3, 1, 1, 1, shade(c, 0.5)],
+                [7, 10, 8, 1, 2, 1, shade(c, 0.5)],
+                [8, 12, 9, 1, 1, 1, shade(c, 0.5)],
+            ],
+            [-1.5, 0, -2]
+        )
     );
     const group = new THREE.Group();
     group.add(...segs, head);
@@ -828,6 +999,16 @@ function ladybird(c: number): Character {
             opacity: 0.7,
         })
     );
+    // Micro: little feelers in front of the head.
+    body.add(
+        micro(
+            [
+                [10, 4, -2, 2, 1, 1, black],
+                [10, 4, 1, 2, 1, 1, black],
+            ],
+            [0, 0, 0]
+        )
+    );
     const group = new THREE.Group();
     group.add(body, ...cases, ...wings);
     return {
@@ -873,6 +1054,16 @@ function dragonfly(c: number): Character {
             roughness: 0.1,
         });
     const wings = [wing(-1, 0.5), wing(1, 0.5), wing(-1, -1.5), wing(1, -1.5)];
+    // Micro: glints on the big compound eyes.
+    body.add(
+        micro(
+            [
+                [8, 3, -2, 1, 1, 1, 0xffffff, 2.5],
+                [8, 3, 3, 1, 1, 1, 0xffffff, 2.5],
+            ],
+            [0, 0, -0.5]
+        )
+    );
     const group = new THREE.Group();
     group.add(body, ...wings);
     return {

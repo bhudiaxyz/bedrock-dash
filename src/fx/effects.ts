@@ -19,7 +19,12 @@
  *     the cave. One more additive Points layer; count comes from the tier's particle budget.
  *   - debris(x, y, color, count, speed, size, floor): lit voxel chunks that fly, spin, bounce once
  *     and shrink away: dug dirt crumbling, rock landings, explosion wreckage. One InstancedMesh.
- *   - clear(): drops every spark, halo and chunk (cave change).
+ *   - Soft particles (fx/particles.ts), two layers, spawned in front of the blocks' faces (z > 0.5,
+ *     else the walls hide them): glow (additive) and smoke (alpha). Presets:
+ *     dust (a puff: digging, pushing), dustRing (a rock landing, scaled by the drop), explosion
+ *     (fireball, rolling smoke and sparks), sparks (also a burning fuse), sparkle (a gem).
+ *     setScale(px) keeps their sizes in world units.
+ *   - clear(): drops every spark, halo, chunk and particle (a new cave, a restart, a rewind).
  *
  * Highlights
  *   - No allocation per frame: buffers are written element-wise.
@@ -31,6 +36,7 @@
  */
 import * as THREE from "three";
 import type { MoteKind } from "../core/palette";
+import { Particles } from "./particles";
 
 /** Per mote kind: speed range (world units/s, + is up), sideways wobble, brightness. */
 const MOTE: Record<MoteKind, { vy: [number, number]; vx: number; wobble: number; k: number }> = {
@@ -55,6 +61,10 @@ const RINGS: [number, number, number][] = [
     [8, 0.08, 0.9],
 ];
 const AXIS = new THREE.Vector3(0.3, 0.5, 1).normalize();
+const rand = (a: number, b: number) => a + Math.random() * (b - a);
+const C0 = new THREE.Color(),
+    C1 = new THREE.Color(),
+    WHITE = new THREE.Color(0xffffff);
 const V = new THREE.Vector3(),
     S = new THREE.Vector3();
 
@@ -107,6 +117,9 @@ export class Effects {
         floor: 0,
         color: new THREE.Color(),
     }));
+    /** Soft particles: a glowing layer (fire, sparks, sparkles) and a solid one (dust, smoke). */
+    private glow: Particles;
+    private smokeL: Particles;
     private q = new THREE.Quaternion();
     private c = new THREE.Color();
 
@@ -146,6 +159,8 @@ export class Effects {
         const moteLayer = new THREE.Points(this.moteGeo, (this.points.material as THREE.PointsMaterial).clone());
         (moteLayer.material as THREE.PointsMaterial).size = 0.12;
         moteLayer.frustumCulled = false;
+        this.glow = new Particles(scene, cap, true);
+        this.smokeL = new Particles(scene, Math.round(cap / 2), false);
         this.chunks.count = 0;
         this.chunks.frustumCulled = false;
         this.chunks.castShadow = false;
@@ -238,8 +253,138 @@ export class Effects {
         if (this.chunks.instanceColor) this.chunks.instanceColor.needsUpdate = true;
     }
 
+    /** Pixels per world unit at distance 1 (view.ts, on resize): particle sizes stay in world units. */
+    setScale(px: number) {
+        this.glow.setScale(px);
+        this.smokeL.setScale(px);
+    }
+
+    /** A puff of dust in `color`: soft clouds that swell, drift up a little and fade (digging, pushing). */
+    dust(x: number, y: number, color: THREE.Color, n = 4, spread = 0.6) {
+        for (let k = 0; k < n; k++)
+            this.smokeL.emit({
+                x: x + rand(-0.25, 0.25),
+                y: y + rand(-0.25, 0.2),
+                z: rand(0.6, 0.85),
+                vx: rand(-spread, spread),
+                vy: rand(0.1, 0.5),
+                life: rand(0.45, 0.8),
+                size0: rand(0.2, 0.35),
+                size1: rand(0.6, 0.9),
+                // Dry dust is paler than the earth it comes from, or it vanishes against it.
+                color0: C0.copy(color).lerp(WHITE, rand(0.4, 0.55)),
+                alpha: 0.7,
+                gravity: -0.15,
+                drag: 0.15,
+            });
+    }
+
+    /** A ring of dust thrown out along the floor (a rock landing); `k` scales it with the drop. */
+    dustRing(x: number, y: number, color: THREE.Color, k: number) {
+        const n = Math.min(12, 3 + Math.round(k * 2));
+        for (let i = 0; i < n; i++) {
+            const side = i % 2 ? 1 : -1;
+            this.smokeL.emit({
+                x: x + side * rand(0.05, 0.3),
+                y: y + rand(0, 0.08),
+                z: rand(0.6, 0.8),
+                vx: side * rand(0.8, 1.6 + k * 0.25),
+                vy: rand(0.05, 0.35),
+                life: rand(0.4, 0.7),
+                size0: rand(0.12, 0.22),
+                size1: rand(0.45, 0.75),
+                color0: C0.copy(color).lerp(WHITE, 0.45),
+                alpha: 0.65,
+                gravity: -0.1,
+                drag: 0.05,
+            });
+        }
+    }
+
+    /** An explosion: a fireball (white-hot to red), rolling smoke, and sparks. `gem` tints it cool. */
+    explosion(x: number, y: number, gem: boolean) {
+        const hot = gem ? 0xc8ffff : 0xfff0b0,
+            cool = gem ? 0x2a6aff : 0xc02a08;
+        for (let k = 0; k < 26; k++) {
+            const a = Math.random() * Math.PI * 2,
+                sp = rand(0.4, 2.6);
+            this.glow.emit({
+                x: x + rand(-0.3, 0.3),
+                y: y + rand(-0.3, 0.3),
+                z: rand(0.75, 1.05),
+                vx: Math.cos(a) * sp,
+                vy: Math.sin(a) * sp,
+                life: rand(0.3, 0.6),
+                size0: rand(0.3, 0.6),
+                size1: rand(0.9, 1.5),
+                color0: C0.setHex(hot).multiplyScalar(3),
+                color1: C1.setHex(cool).multiplyScalar(0.6),
+                gravity: -1.5,
+                drag: 0.03,
+            });
+        }
+        for (let k = 0; k < 14; k++)
+            this.smokeL.emit({
+                x: x + rand(-0.6, 0.6),
+                y: y + rand(-0.5, 0.5),
+                z: rand(0.65, 0.95),
+                vx: rand(-0.5, 0.5),
+                vy: rand(0.3, 0.9),
+                life: rand(1.2, 2),
+                size0: rand(0.5, 0.8),
+                size1: rand(1.5, 2.3),
+                color0: C0.setHex(gem ? 0x9ab8d8 : 0x8a8278),
+                color1: C1.setHex(gem ? 0xd0e0f0 : 0xc4bab0),
+                alpha: 0.75,
+                gravity: -0.35,
+                drag: 0.3,
+            });
+        this.sparks(x, y, C0.setHex(gem ? 0x9af8ff : 0xffb040).multiplyScalar(2.5), 18, 6);
+    }
+
+    /** Small hot sparks flung out under gravity (explosions, a burning fuse). */
+    sparks(x: number, y: number, color: THREE.Color, n: number, speed: number, up = 0) {
+        for (let k = 0; k < n; k++) {
+            const a = Math.random() * Math.PI * 2,
+                sp = speed * rand(0.3, 1);
+            this.glow.emit({
+                x,
+                y,
+                z: 0.85,
+                vx: Math.cos(a) * sp,
+                vy: Math.sin(a) * sp + up,
+                life: rand(0.25, 0.6),
+                size0: rand(0.07, 0.12),
+                size1: 0.02,
+                color0: color,
+                gravity: 6,
+                drag: 0.5,
+            });
+        }
+    }
+
+    /** Twinkling star-points that hang and fade (a gem collected). */
+    sparkle(x: number, y: number, color: THREE.Color, n = 10) {
+        for (let k = 0; k < n; k++)
+            this.glow.emit({
+                x: x + rand(-0.5, 0.5),
+                y: y + rand(-0.5, 0.5),
+                z: 0.9,
+                vx: rand(-0.3, 0.3),
+                vy: rand(0, 0.6),
+                life: rand(0.4, 0.8),
+                size0: rand(0.12, 0.2),
+                size1: 0,
+                color0: color,
+                gravity: -0.2,
+                drag: 0.4,
+            });
+    }
+
     update(dt: number) {
         this.updateDebris(dt);
+        this.glow.update(dt);
+        this.smokeL.update(dt);
         let w = 0;
         for (let i = 0; i < this.n; i++) {
             const l = this.life[i] - dt;
@@ -342,6 +487,8 @@ export class Effects {
         this.cubes.count = 0;
         this.flash.intensity = 0;
         this.chunkN = this.chunks.count = 0;
+        this.glow.clear();
+        this.smokeL.clear();
     }
 }
 

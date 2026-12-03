@@ -400,7 +400,7 @@ function onEvent(g: Game, e: GameEvent, c: number, r: number, strength = 0) {
     if (e === "thud" || e === "clink") view.impact(c, r, strength, e === "clink");
     if (e === "boom") {
         const isGem = g.cells[r * g.w + c] === T.BOOM_GEM;
-        view.burst(c, r, isGem ? COLORS.boomGem : COLORS.boom, 70, 7);
+        view.burst(c, r, isGem ? COLORS.boomGem : COLORS.boom, 30, 7);
         view.halo(c, r, isGem ? COLORS.boomGem : COLORS.boom);
         view.blast(c, r, isGem);
     }

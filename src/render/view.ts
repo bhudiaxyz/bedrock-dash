@@ -286,6 +286,8 @@ export class View {
         this.renderer.setSize(w, h);
         this.composer.setPixelRatio(this.renderer.getPixelRatio());
         this.composer.setSize(w, h);
+        // Particle sprites are sized in world units: pixels per unit at distance 1 for this canvas.
+        this.effects.setScale((h * this.renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2))));
         this.camera.aspect = w / h;
         this.camera.updateProjectionMatrix();
         this.frame();
@@ -341,8 +343,10 @@ export class View {
         this.effects.burst(this.wx(c), this.wy(r), hdr(color, 2.2), n, speed, gravity);
     }
 
+    /** The gem pickup: the voxel halo, and a twinkle of star-points. */
     halo(c: number, r: number, color: number) {
         this.effects.halo(this.wx(c), this.wy(r), hdr(color, 2.4));
+        this.effects.sparkle(this.wx(c), this.wy(r), hdr(color, 2.2));
     }
 
     /** Swing the camera to the exit for `seconds` (real time). */
@@ -350,9 +354,12 @@ export class View {
         this.exitUntil = performance.now() + seconds * 1000;
     }
 
-    /** Dug dirt crumbling into voxel chunks. */
+    /** Dug dirt: a puff of dust in the earth's colour and a spray of fine grit. */
     crumble(c: number, r: number) {
-        this.effects.debris(this.wx(c), this.wy(r), this.col.setHex(this.theme.dirt), 4, 1.8, 0.09);
+        const x = this.wx(c),
+            y = this.wy(r);
+        this.effects.dust(x, y - 0.1, this.col.setHex(this.theme.dirt).multiplyScalar(0.8), 3, 0.5);
+        this.effects.debris(x, y, this.col.setHex(this.theme.dirt), 6, 1.6, 0.06);
     }
 
     /** A rock landing: dust and grit, and a camera shake that grows with the drop. */
@@ -362,7 +369,7 @@ export class View {
         this.shake = Math.min(SHAKE_MAX, this.shake + drop * SHAKE_PER_DROP * k);
         const x = this.wx(c),
             y = this.wy(r) - 0.45;
-        this.effects.burst(x, y, this.col.setHex(COLORS.dust).multiplyScalar(2.2), 3 + drop * 2, 1.2 + drop * 0.3, 2);
+        this.effects.dustRing(x, y, this.col.setHex(this.theme.dirt).multiplyScalar(0.7), drop * k);
         this.effects.debris(
             x,
             y + 0.1,
@@ -390,9 +397,10 @@ export class View {
         this.shake = Math.max(this.shake, SHAKE_BLAST);
         const x = this.wx(c),
             y = this.wy(r);
-        this.effects.debris(x, y, this.col.setHex(this.theme.dirt), 14, 6, 0.16, y - 1.5);
-        this.effects.debris(x, y, this.col.setHex(0x8a8478), 8, 5, 0.14, y - 1.5);
-        this.effects.debris(x, y, hdr(gem ? COLORS.boomGem : COLORS.boom, 2), 10, 7, 0.1, y - 1.5);
+        this.effects.explosion(x, y, gem);
+        this.effects.debris(x, y, this.col.setHex(this.theme.dirt), 12, 6, 0.1, y - 1.5);
+        this.effects.debris(x, y, this.col.setHex(0x8a8478), 8, 5, 0.08, y - 1.5);
+        this.effects.debris(x, y, hdr(gem ? COLORS.boomGem : COLORS.boom, 2), 8, 7, 0.06, y - 1.5);
     }
 
     sync(g: Game, dt: number) {
@@ -401,6 +409,9 @@ export class View {
         const a = Math.min(1, g.alpha);
         const { w, cells, aux, dx, dy } = g;
         // Still layers are re-laid when the game has ticked, or reloaded (a restart resets ticks).
+        // A reload (a restart or Easy's rewind; a new cave clears in build) drops every effect still
+        // in flight, so nothing from the last attempt lingers on screen.
+        if (g.cells !== this.builtCells && this.builtCells) this.effects.clear();
         const still = g.ticks !== this.builtTicks || g.cells !== this.builtCells;
         this.builtTicks = g.ticks;
         this.builtCells = g.cells;
@@ -493,6 +504,9 @@ export class View {
                             this.s3.setScalar(0.12 + Math.random() * 0.06)
                         );
                         put(this.fuseM, this.m4, this.col.setRGB(3, 1.6 + Math.random(), 0.4));
+                        // The fuse spits sparks, faster as it burns down.
+                        if (dt > 0 && Math.random() < dt * (12 + 30 * k))
+                            this.effects.sparks(x, y + 0.42 * sw, this.col.setRGB(3, 1.8, 0.5), 1, 1.5, 1.5);
                     }
                     break;
                 }
@@ -616,8 +630,7 @@ export class View {
                     dg.rotation.y += (face - dg.rotation.y) * turn;
                     if (pushing && (this.pushDust -= dt) <= 0) {
                         this.pushDust = 0.22;
-                        this.col.setHex(COLORS.dust).multiplyScalar(2.2);
-                        this.effects.burst(px - g.face * 0.25, py - 0.45, this.col, 3, 1.2, 3);
+                        this.effects.dust(px - g.face * 0.25, py - 0.4, this.col.setHex(this.theme.dirt).multiplyScalar(0.75), 1, 0.3);
                     }
                     const moving = dx[i] !== 0 || dy[i] !== 0;
                     if (moving) this.diggerDist += (dt * g.pace) / TICK;
