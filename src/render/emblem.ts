@@ -7,7 +7,8 @@
  *
  * Operations
  *   - voxelEmblem(host): adds a small WebGL canvas to host (.ls-emblem) and, once it has drawn,
- *     hides the SVG it replaces. The scene: a 16-voxel dirt seam, a voxel boulder that teeters
+ *     hides the SVG it replaces. The scene (macro voxels meshed with micro-voxel detail, plus
+ *     half-size pebbles and crumbs on the seam): a 16-voxel dirt seam, a voxel boulder that teeters
  *     and every few seconds rolls off and back, dust shaken from the seam as it rocks, a cut gem
  *     below that spins and glows, sparkle voxels that blink round it, and a slow sway of the whole
  *     emblem so its depth shows. Returns false (SVG kept) when WebGL isn't available.
@@ -22,7 +23,7 @@
 import * as THREE from "three";
 import { hdr } from "../core/palette";
 import { rng } from "../core/random";
-import { voxelGeometry, VOX, type Box } from "./characters";
+import { voxelGeometry, VOX, type Box } from "./voxel";
 import { boulderGeometries, GEM_GLOW, gemGeometries, glowTexture } from "./models";
 
 const SIZE = 128;
@@ -69,6 +70,16 @@ export function voxelEmblem(host: HTMLElement): boolean {
     const dirt = new THREE.Mesh(voxelGeometry(seam, [8, 1, 1.5]), std({ vertexColors: true }));
     dirt.scale.setScalar(SEAM);
     emblem.add(dirt);
+    // Micro-voxels on the seam (half-size, in half-voxel units: the seam is 32 × 4 × 6 of them):
+    // pebbles and crumbs along the top, stones set into the front, crumbs hanging underneath.
+    const fine: Box[] = [];
+    const PEBBLE = [0xb8b0a4, 0x8a8278, 0xd08a4a, 0x6a3e1a];
+    for (let k = 0; k < 18; k++) fine.push([Math.floor(r() * 32), 4, Math.floor(r() * 6), 1, 1, 1, PEBBLE[k % 4]]);
+    for (let k = 0; k < 8; k++) fine.push([Math.floor(r() * 32), 1 + Math.floor(r() * 2), 6, 1, 1, 1, PEBBLE[k % 2]]);
+    for (let k = 0; k < 8; k++) fine.push([Math.floor(r() * 32), -1, Math.floor(r() * 6), 1, 1, 1, 0x6a3e1a]);
+    const specks = new THREE.Mesh(voxelGeometry(fine, [16, 2, 3]).scale(0.5, 0.5, 0.5), std({ vertexColors: true }));
+    specks.scale.setScalar(SEAM);
+    emblem.add(specks);
 
     // The boulder, pivoting on its contact point with the seam so a teeter rocks it in place.
     const pivot = new THREE.Group();

@@ -7,12 +7,9 @@
  *   sibling mayhem-miner project; the cast is Bedrock Dash's own.
  *
  * Operations
- *   - voxelFaces(boxes): fills a voxel grid from boxes (later boxes paint over earlier ones) and
- *     returns only the faces exposed to air, split into lit and glowing sets. Each voxel gets a
- *     small brightness jitter so the cubes read individually. Pure, no DOM.
- *   - voxelGeometry(boxes): the same as one merged BufferGeometry (boulders, props).
- *   - micro(boxes, offset): half-size voxel detail on a part (lens glints, rivets, laces, buttons,
- *     the pick's worn edge, the lantern cage; creatures' antennae, fangs, stings and shimmer).
+ *   - Built with the shared macro / micro voxel toolkit (render/voxel.ts): part() for rigged
+ *     parts, micro() for half-size details (lens glints, rivets, laces, buttons, the pick's worn
+ *     edge, the lantern cage; creatures' antennae, fangs, stings and shimmer).
  *   - diggerModel(): Cobble, the digger: a hooded aviator cap with glowing goggles, a quilted
  *     teal coat, chunky boots and big mitts, a pickaxe in hand and a lantern swinging from the
  *     pack. Poses: idle (looks about), tap (pick on the shoulder, foot tapping), walk (a waddle),
@@ -29,15 +26,11 @@
  *   - One voxel is 1/8 unit. Models stand on the origin and face +x; z runs across the body.
  *   - Each part is at most two meshes (lit + glow), however many voxels it has.
  *
- * See also: render/view.ts (placement, facing); CONTRIBUTING.md "7. Rendering".
+ * See also: render/voxel.ts (mesher, caches), render/view.ts (placement, facing); CONTRIBUTING.md "7. Rendering".
  */
 import * as THREE from "three";
 import { MECHANICS } from "../core/difficulty";
-
-export const VOX = 1 / 8;
-
-/** [x, y, z, w, h, d, colour, glow?] in voxels. glow > 0 makes the voxels emit at that HDR strength. */
-export type Box = [number, number, number, number, number, number, number, number?];
+import { micro, part, VOX, type Box } from "./voxel";
 
 export type Mode = "idle" | "tap" | "walk" | "climb" | "push" | "snap";
 export interface PoseState {
@@ -54,120 +47,6 @@ export interface PoseState {
 export interface Character {
     group: THREE.Group;
     pose(s: PoseState): void;
-}
-
-export interface FaceSet {
-    pos: number[];
-    nrm: number[];
-    col: number[];
-}
-
-/** Unit-cube faces as [normal, 4 corners], wound counter-clockwise seen from outside. */
-const FACES = [0, 1, 2].flatMap((ax) =>
-    [1, -1].map((s) => {
-        const u = (ax + 1) % 3,
-            v = (ax + 2) % 3;
-        const corner = (a: number, b: number) => {
-            const p = [0, 0, 0];
-            p[ax] = s > 0 ? 1 : 0;
-            p[u] = a;
-            p[v] = b;
-            return p;
-        };
-        const quad = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
-        const n = [0, 0, 0];
-        n[ax] = s;
-        return { n, quad: s > 0 ? quad : quad.reverse() };
-    })
-);
-
-const key = (x: number, y: number, z: number) => `${x},${y},${z}`;
-
-export function voxelFaces(boxes: Box[]): { solid: FaceSet; glow: FaceSet } {
-    const grid = new Map<string, { x: number; y: number; z: number; c: number; g: number }>();
-    for (const [x0, y0, z0, w, h, d, c, g = 0] of boxes)
-        for (let x = x0; x < x0 + w; x++)
-            for (let y = y0; y < y0 + h; y++)
-                for (let z = z0; z < z0 + d; z++) grid.set(key(x, y, z), { x, y, z, c, g });
-    const solid: FaceSet = { pos: [], nrm: [], col: [] };
-    const glow: FaceSet = { pos: [], nrm: [], col: [] };
-    const rgb = new THREE.Color();
-    for (const { x, y, z, c, g } of grid.values()) {
-        const j = 0.9 + 0.16 * hash(x, y, z);
-        rgb.setHex(c).multiplyScalar(g > 0 ? g : j);
-        const set = g > 0 ? glow : solid;
-        for (const { n, quad } of FACES) {
-            if (grid.has(key(x + n[0], y + n[1], z + n[2]))) continue;
-            for (const i of [0, 1, 2, 0, 2, 3]) {
-                const q = quad[i];
-                set.pos.push(x + q[0], y + q[1], z + q[2]);
-                set.nrm.push(n[0], n[1], n[2]);
-                set.col.push(rgb.r, rgb.g, rgb.b);
-            }
-        }
-    }
-    return { solid, glow };
-}
-
-function hash(x: number, y: number, z: number) {
-    const h = Math.imul(x + 101, 73856093) ^ Math.imul(y + 211, 19349663) ^ Math.imul(z + 307, 83492791);
-    return ((h >>> 0) % 997) / 997;
-}
-
-function geometry(f: FaceSet) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(f.pos, 3));
-    g.setAttribute("normal", new THREE.Float32BufferAttribute(f.nrm, 3));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(f.col, 3));
-    g.scale(VOX, VOX, VOX);
-    return g;
-}
-
-/** All the boxes' air-facing faces as one geometry (vertex colours), centred on `centre` voxels. */
-export function voxelGeometry(boxes: Box[], centre = [0, 0, 0]) {
-    const { solid } = voxelFaces(boxes);
-    return geometry(solid).translate(-centre[0] * VOX, -centre[1] * VOX, -centre[2] * VOX);
-}
-
-/**
- * A voxel part hung from a joint: the joint sits at `at` (voxels, parent space) and the boxes
- * are shifted by `offset` (voxels) so the joint lands where the part should pivot.
- */
-function part(boxes: Box[], offset: number[], at: number[], extra: THREE.MeshStandardMaterialParameters = {}) {
-    const joint = new THREE.Group();
-    joint.position.set(at[0] * VOX, at[1] * VOX, at[2] * VOX);
-    const { solid, glow } = voxelFaces(boxes);
-    for (const [f, mat] of [
-        [solid, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, ...extra })],
-        [glow, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })],
-    ] as const) {
-        if (!f.pos.length) continue;
-        const m = new THREE.Mesh(geometry(f), mat);
-        m.position.set(offset[0] * VOX, offset[1] * VOX, offset[2] * VOX);
-        joint.add(m);
-    }
-    return joint;
-}
-
-/**
- * Micro-voxels: half-size detail (glints, rivets, antennae, laces) on a part. `boxes` are in
- * half-voxels in the part's own frame doubled (a part box at x = 3 is micro x = 6), and `offset`
- * is the part's offset (voxels), so the detail sits exactly on the macro voxels it decorates.
- * Added to the part's joint, it moves with it.
- */
-function micro(boxes: Box[], offset: number[]) {
-    const g = new THREE.Group();
-    const { solid, glow } = voxelFaces(boxes);
-    for (const [f, mat] of [
-        [solid, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.2 })],
-        [glow, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })],
-    ] as const) {
-        if (!f.pos.length) continue;
-        const m = new THREE.Mesh(geometry(f).scale(0.5, 0.5, 0.5), mat);
-        m.position.set(offset[0] * VOX, offset[1] * VOX, offset[2] * VOX);
-        g.add(m);
-    }
-    return g;
 }
 
 /** Ease rotation / position channels toward a target; k is the frame's blend (0 = frozen, 1 = snap). */

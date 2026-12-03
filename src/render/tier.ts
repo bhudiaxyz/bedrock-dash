@@ -6,7 +6,8 @@
  *   desktops get the full look. A cave of voxels is cheap, so the tiers only trade
  *   resolution, anti-aliasing, bloom and particle count.
  *     high         desktop discrete GPU / Apple Silicon: DPR 2, 4x MSAA, bloom, soft shadows,
- *                  AO, uncapped frame rate
+ *                  AO, uncapped frame rate, 3 micro voxels per macro voxel (2 on phones and mid,
+ *                  1 on low: voxelSub)
  *     mobile-high  flagship phone / tablet, any WebGL2 iPad / iPhone: DPR 2 (≤ 3.7 MP), 2x MSAA,
  *                  bloom, soft shadows, 60 fps cap
  *     mid          modern integrated GPU, 2019-21 phones: DPR 1.5 (≤ 2.1 MP), 2x MSAA, bloom, 60 fps
@@ -45,6 +46,8 @@ export interface TierSettings {
     particles: number;
     /** Ground-truth ambient occlusion (GTAOPass): contact shadows where blocks meet. */
     ao: boolean;
+    /** Micro voxels per macro voxel on every model (render/characters.ts SUB; 1 = macro only). */
+    voxelSub: number;
 }
 
 const MP = 1e6;
@@ -59,6 +62,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         softShadows: true,
         particles: 600,
         ao: true,
+        voxelSub: 3,
     },
     "mobile-high": {
         dprCap: 2,
@@ -70,6 +74,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         softShadows: true,
         particles: 400,
         ao: false,
+        voxelSub: 2,
     },
     mid: {
         dprCap: 1.5,
@@ -81,6 +86,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         softShadows: false,
         particles: 400,
         ao: false,
+        voxelSub: 2,
     },
     low: {
         dprCap: 1,
@@ -92,6 +98,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         softShadows: false,
         particles: 200,
         ao: false,
+        voxelSub: 1,
     },
 };
 

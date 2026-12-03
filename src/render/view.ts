@@ -69,15 +69,8 @@ import {
     glowTexture,
     keyGeometry,
 } from "./models";
-import {
-    creatureModel,
-    diggerModel,
-    voxelGeometry,
-    type Box,
-    type Character,
-    type CreatureKind,
-    type Mode,
-} from "./characters";
+import { creatureModel, diggerModel, type Character, type CreatureKind, type Mode } from "./characters";
+import { cached, SUB, voxelGeometry, type Box } from "./voxel";
 
 const DEPTH = 1;
 const FOV = 32;
@@ -110,6 +103,9 @@ const DEEP = 4,
     DEEP_DIM = 0.2;
 /** Back-wall parallax: how far (in texture widths) the wall slides against the camera. */
 const PARALLAX = 0.1;
+/** Stone layouts for dirt faces, and how far from a tunnel (cells) dirt still shows its stones. */
+const STONE_VARIANTS = 3,
+    STONE_DEPTH = 2;
 /** Glow-worms on the back wall (seen only where tunnels open onto it). */
 const GLOW_WORMS = 40;
 /** Creatures within this many cells of the digger, or with a rock falling on them, flinch. */
@@ -181,6 +177,9 @@ export class View {
     private theme = themeFor(0);
     private backMaps: THREE.Texture[] = [];
     private rims!: THREE.InstancedMesh;
+    /** Micro-voxel stones on dirt faces near tunnels (STONE_VARIANTS layouts), and rivets on steel. */
+    private stones: THREE.InstancedMesh[] = [];
+    private rivets!: THREE.InstancedMesh;
     // Later mechanics: still layers (door, slime, conveyors, growing wall, cracked brick) and movers.
     private doorM!: THREE.InstancedMesh;
     private slimeM!: THREE.InstancedMesh;
@@ -483,6 +482,21 @@ export class View {
                         this.col.setScalar((0.88 + 0.24 * hash(r, c)) * dim)
                     );
                     if (tile === T.DIRT && this.deep[i] === 1) this.rim(g, i, c, r, h);
+                    // Micro-voxel stones set into the dirt's face near tunnels (where the eye is),
+                    // one of STONE_VARIANTS layouts turned a quarter at a time, so nothing repeats.
+                    if (tile === T.DIRT && this.deep[i] <= STONE_DEPTH) {
+                        this.e.set(0, 0, Math.floor(hash(c * 7, r * 3) * 4) * (Math.PI / 2));
+                        this.m4.compose(this.v3.set(x, y, 0), this.q.setFromEuler(this.e), this.s3.setScalar(1));
+                        put(
+                            this.stones[Math.floor(hash(r * 5, c * 11) * STONE_VARIANTS)],
+                            this.m4,
+                            this.col.setScalar(dim)
+                        );
+                    }
+                    if (tile === T.STEEL) {
+                        this.m4.makeTranslation(x, y, 0);
+                        put(this.rivets, this.m4);
+                    }
                     break;
                 case T.BOMB:
                 case T.LIT: {
@@ -630,7 +644,13 @@ export class View {
                     dg.rotation.y += (face - dg.rotation.y) * turn;
                     if (pushing && (this.pushDust -= dt) <= 0) {
                         this.pushDust = 0.22;
-                        this.effects.dust(px - g.face * 0.25, py - 0.4, this.col.setHex(this.theme.dirt).multiplyScalar(0.75), 1, 0.3);
+                        this.effects.dust(
+                            px - g.face * 0.25,
+                            py - 0.4,
+                            this.col.setHex(this.theme.dirt).multiplyScalar(0.75),
+                            1,
+                            0.3
+                        );
                     }
                     const moving = dx[i] !== 0 || dy[i] !== 0;
                     if (moving) this.diggerDist += (dt * g.pace) / TICK;
@@ -832,9 +852,10 @@ export class View {
         this.effects.clear();
         this.level.traverse((o) => {
             const mesh = o as THREE.Mesh;
-            if (mesh.geometry) mesh.geometry.dispose();
+            // Shared, cached geometry and materials (shapes, boulders, creature parts) outlive a cave.
+            if (mesh.geometry && !mesh.geometry.userData.keep) mesh.geometry.dispose();
             const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
-            if (mat) for (const mm of Array.isArray(mat) ? mat : [mat]) mm.dispose();
+            if (mat) for (const mm of Array.isArray(mat) ? mat : [mat]) if (!mm.userData.keep) mm.dispose();
         });
         this.level.clear();
         for (const t of this.caveTex) t.dispose();
@@ -864,7 +885,7 @@ export class View {
         };
 
         const wall = new THREE.Mesh(
-            new THREE.PlaneGeometry(cv.w, cv.h),
+            cached(`wall ${cv.w}x${cv.h}`, () => new THREE.PlaneGeometry(cv.w, cv.h)),
             new THREE.MeshStandardMaterial({
                 map: back.map,
                 color: new THREE.Color().setScalar(BACKDROP_BRIGHTNESS),
@@ -880,11 +901,11 @@ export class View {
         for (const m of this.backMaps) m.repeat.set(1 - PARALLAX, 1 - PARALLAX);
         this.level.add(shadows(wall, false));
 
-        const cube = new RoundedBoxGeometry(1, 1, DEPTH, 2, 0.06);
+        const cube = cached("cube", () => new RoundedBoxGeometry(1, 1, DEPTH, 2, 0.06));
         const std = (o: THREE.MeshStandardMaterialParameters) =>
             new THREE.MeshStandardMaterial({ roughness: 0.85, ...o });
         this.steel = layer(cube, std({ map: tiles.steel, bumpMap: tiles.steel, metalness: 0.45, roughness: 0.45 }));
-        this.brick = layer(cube.clone(), std({ map: tiles.brick, bumpMap: tiles.brick, bumpScale: 2 }));
+        this.brick = layer(cube, std({ map: tiles.brick, bumpMap: tiles.brick, bumpScale: 2 }));
         this.magicMat = std({
             map: tiles.magic,
             bumpMap: tiles.magic,
@@ -892,17 +913,22 @@ export class View {
             emissiveMap: tiles.magicGlow,
             emissiveIntensity: 0.18,
         });
-        this.magic = layer(cube.clone(), this.magicMat);
+        this.magic = layer(cube, this.magicMat);
         // Dirt is plain-edged and a touch shallower than walls, so the diggable stuff reads apart.
-        const dirtGeo = new THREE.BoxGeometry(1, 1, DEPTH * 0.92);
+        const dirtGeo = cached("dirt", () => new THREE.BoxGeometry(1, 1, DEPTH * 0.92));
         this.dirt = dirt.map((map) => layer(dirtGeo, std({ map, bumpMap: map, bumpScale: 1.5, roughness: 1 })));
         // Broken soil along every dirt face that opens onto a tunnel (up to four per cell).
-        this.rims = layer(rimGeometry(), std({ vertexColors: true, roughness: 1 }), size * 4, false);
+        this.rims = layer(
+            cached(`rim ${SUB}`, rimGeometry),
+            std({ vertexColors: true, roughness: 1 }),
+            size * 4,
+            false
+        );
         const soil = new THREE.Color(th.dirt).multiplyScalar(0.75);
         for (let k = 0; k < size * 4; k++) this.rims.setColorAt(k, soil);
         this.deep = new Uint8Array(size);
         this.amoeba = layer(
-            new RoundedBoxGeometry(0.98, 0.98, DEPTH * 0.95, 2, 0.18),
+            cached("amoeba", () => new RoundedBoxGeometry(0.98, 0.98, DEPTH * 0.95, 2, 0.18)),
             std({ map: tiles.amoeba, emissive: th.amoeba, emissiveIntensity: 0.3, roughness: 0.3 })
         );
         const tint = new THREE.Color(0xffffff).lerp(new THREE.Color(th.dirt), 0.18);
@@ -922,7 +948,7 @@ export class View {
             });
         this.gems = gemGeometries().map((geo, cut) => layer(geo, gemMat(cut)));
         this.gemGlow = layer(
-            new THREE.PlaneGeometry(1, 1),
+            cached("quad", () => new THREE.PlaneGeometry(1, 1)),
             new THREE.MeshBasicMaterial({
                 map: this.glowTex,
                 color: hdr(th.gem, 0.35),
@@ -935,15 +961,15 @@ export class View {
             false
         );
         this.booms = layer(
-            new THREE.BoxGeometry(0.8, 0.8, 0.8),
+            cached("boom", () => new THREE.BoxGeometry(0.8, 0.8, 0.8)),
             new THREE.MeshBasicMaterial({ toneMapped: false }),
             size,
             false
         );
         // Later mechanics.
         this.crackedCells.clear();
-        this.cracked = layer(cube.clone(), std({ map: tiles.brickCracked, bumpMap: tiles.brickCracked, bumpScale: 2 }));
-        this.doorM = layer(cube.clone(), std({ map: tiles.door, bumpMap: tiles.door, metalness: 0.2 }));
+        this.cracked = layer(cube, std({ map: tiles.brickCracked, bumpMap: tiles.brickCracked, bumpScale: 2 }));
+        this.doorM = layer(cube, std({ map: tiles.door, bumpMap: tiles.door, metalness: 0.2 }));
         this.slimeMat = std({
             map: tiles.slime,
             emissive: 0x4a8a3a,
@@ -952,16 +978,16 @@ export class View {
             transparent: true,
             opacity: 0.85,
         });
-        this.slimeM = layer(cube.clone(), this.slimeMat);
+        this.slimeM = layer(cube, this.slimeMat);
         this.beltMaps = [tiles.belt.clone(), tiles.belt.clone()];
         for (const m of this.beltMaps) m.needsUpdate = true;
         this.caveTex.push(...this.beltMaps);
-        this.beltR = layer(cube.clone(), std({ map: this.beltMaps[0], roughness: 0.5, metalness: 0.3 }));
-        this.beltL = layer(cube.clone(), std({ map: this.beltMaps[1], roughness: 0.5, metalness: 0.3 }));
-        this.growM = layer(cube.clone(), std({ map: tiles.grow, bumpMap: tiles.grow, bumpScale: 2 }));
+        this.beltR = layer(cube, std({ map: this.beltMaps[0], roughness: 0.5, metalness: 0.3 }));
+        this.beltL = layer(cube, std({ map: this.beltMaps[1], roughness: 0.5, metalness: 0.3 }));
+        this.growM = layer(cube, std({ map: tiles.grow, bumpMap: tiles.grow, bumpScale: 2 }));
         this.bombM = layer(bombGeometry(), std({ vertexColors: true, roughness: 0.4, metalness: 0.2 }));
         this.fuseM = layer(
-            new THREE.BoxGeometry(1, 1, 1),
+            cached("unit", () => new THREE.BoxGeometry(1, 1, 1)),
             new THREE.MeshBasicMaterial({ toneMapped: false }),
             size,
             false
@@ -971,7 +997,7 @@ export class View {
             std({ vertexColors: true, roughness: 0.3, metalness: 0.7, emissive: 0xf0c040, emissiveIntensity: 0.35 })
         );
         this.water = new THREE.Mesh(
-            new THREE.BoxGeometry(1, 1, 1),
+            cached("unit", () => new THREE.BoxGeometry(1, 1, 1)),
             new THREE.MeshStandardMaterial({
                 color: 0x2a6aa8,
                 emissive: 0x1a4a88,
@@ -986,7 +1012,12 @@ export class View {
         this.level.add(this.water);
         // Glow-worms: short glowing voxel threads on the back wall, scattered at random.
         this.wormMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-        this.worms = layer(new THREE.BoxGeometry(0.06, 0.18, 0.02), this.wormMat, GLOW_WORMS, false);
+        this.worms = layer(
+            cached("worm", () => new THREE.BoxGeometry(0.06, 0.18, 0.02)),
+            this.wormMat,
+            GLOW_WORMS,
+            false
+        );
         const wr = rng(seed ^ 0x2545f491);
         for (let k = 0; k < GLOW_WORMS; k++) {
             this.m4.makeTranslation(1 + wr() * (cv.w - 2), 1 + wr() * (cv.h - 2), -DEPTH / 2 + 0.02);
@@ -1006,7 +1037,10 @@ export class View {
             toneMapped: false,
         });
         for (let k = 0; k < 3; k++) {
-            const m = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 4).translate(0, 2, 0), beam);
+            const m = new THREE.Mesh(
+                cached("shaft", () => new THREE.PlaneGeometry(0.9, 4).translate(0, 2, 0)),
+                beam
+            );
             m.rotation.y = (k * Math.PI) / 3;
             this.shafts.add(m);
         }
@@ -1014,12 +1048,14 @@ export class View {
         this.level.add(this.shafts);
         // The falling-rock warning: a red voxel "!" over the digger's head.
         this.warn = new THREE.Mesh(
-            voxelGeometry(
-                [
-                    [0, 2, 0, 1, 3, 1, 0xffffff],
-                    [0, 0, 0, 1, 1, 1, 0xffffff],
-                ],
-                [0.5, 2.5, 0.5]
+            cached(`warn ${SUB}`, () =>
+                voxelGeometry(
+                    [
+                        [0, 2, 0, 1, 3, 1, 0xffffff],
+                        [0, 0, 0, 1, 1, 1, 0xffffff],
+                    ],
+                    [0.5, 2.5, 0.5]
+                )
             ),
             new THREE.MeshBasicMaterial({ color: hdr(0xff3a2a, 2.5), toneMapped: false })
         );
@@ -1036,7 +1072,26 @@ export class View {
             this.fuseM,
             this.keyM,
         ];
+        // Micro-voxel earth detail (cached per detail level).
+        this.stones = Array.from({ length: STONE_VARIANTS }, (_, v) =>
+            layer(
+                cached(`stones ${v} ${SUB}`, () => stoneGeometry(v)),
+                std({ vertexColors: true, roughness: 0.9 }),
+                size,
+                false
+            )
+        );
+        this.rivets = layer(
+            cached(`rivets ${SUB}`, rivetGeometry),
+            std({ vertexColors: true, roughness: 0.35, metalness: 0.6 }),
+            size,
+            false
+        );
+        const rivetTint = new THREE.Color(th.steel).lerp(new THREE.Color(0xffffff), 0.35);
+        for (let k = 0; k < size; k++) this.rivets.setColorAt(k, rivetTint);
         this.stills = [
+            ...this.stones,
+            this.rivets,
             this.steel,
             this.brick,
             this.cracked,
@@ -1050,7 +1105,7 @@ export class View {
             this.growM,
         ];
         const block = (map: THREE.Texture, emissive: number, at: { c: number; r: number }) => {
-            const m = new THREE.Mesh(cube.clone(), std({ map, emissive, emissiveIntensity: 0, metalness: 0.4 }));
+            const m = new THREE.Mesh(cube, std({ map, emissive, emissiveIntensity: 0, metalness: 0.4 }));
             m.position.set(this.wx(at.c), this.wy(at.r), 0);
             this.level.add(shadows(m));
             return m;
@@ -1064,6 +1119,14 @@ export class View {
         this.creatureCol.hunter.setHSL(0.02 + pal() * 0.14, 0.75, 0.5, THREE.SRGBColorSpace);
         this.creatureCol.gembug.setHSL(0.45 + pal() * 0.45, 0.8, 0.55, THREE.SRGBColorSpace);
         this.digger.group.traverse((o) => (o.castShadow = this.ts.shadowMap > 0));
+        // Mesh this cave's creatures now (behind the intro card), not the first time one appears.
+        for (const [kind, tile] of [
+            ["hunter", T.HUNTER],
+            ["gembug", T.GEMBUG],
+        ] as const) {
+            const n = cv.cells.filter((t) => t === tile).length;
+            for (let k = 0; k < n; k++) this.creature(kind, k).group.visible = false;
+        }
 
         this.frame();
         // Start the camera on its target, not gliding in from the last cave.
@@ -1090,6 +1153,41 @@ function rimGeometry() {
     }
     // Half-height voxels: the lip stands an eighth of a voxel row proud, not a whole one.
     return voxelGeometry(boxes, [4, -4, 0]).scale(1, 0.5, 1).translate(0, 0.25, 0);
+}
+
+/**
+ * Stones set into a dirt cell's front face: a few half-voxel pebbles (1/16 of a cell), some
+ * doubled, standing a sixteenth proud of the face (dirt faces sit at z = 0.46).
+ */
+function stoneGeometry(v: number) {
+    const r = rng(6100 + v * 37);
+    const COLS = [0xb8b0a4, 0x8a8278, 0x6a625a, 0xd8ccb8, 0x9a7a5a];
+    const boxes: Box[] = [];
+    for (let k = 0; k < 6; k++) {
+        const w = r() < 0.4 ? 2 : 1,
+            h = r() < 0.3 ? 2 : 1;
+        boxes.push([
+            1 + Math.floor(r() * (14 - w)),
+            1 + Math.floor(r() * (14 - h)),
+            0,
+            w,
+            h,
+            1,
+            COLS[Math.floor(r() * COLS.length)],
+        ]);
+    }
+    return voxelGeometry(boxes, [8, 8, 0]).scale(0.5, 0.5, 0.5).translate(0, 0, 0.46);
+}
+
+/** Four raised rivets near a steel block's corners (steel faces sit at z = 0.5). */
+function rivetGeometry() {
+    const boxes: Box[] = [
+        [2, 2, 0, 2, 2, 1, 0xffffff],
+        [12, 2, 0, 2, 2, 1, 0xffffff],
+        [2, 12, 0, 2, 2, 1, 0xffffff],
+        [12, 12, 0, 2, 2, 1, 0xffffff],
+    ];
+    return voxelGeometry(boxes, [8, 8, 0]).scale(0.5, 0.5, 0.5).translate(0, 0, 0.5);
 }
 
 /** A vertical fade for the exit's light shafts: bright at the foot, gone at the top. */

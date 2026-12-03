@@ -224,10 +224,14 @@ export const dayNumber = (d = new Date()) =>
     Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 864e5);
 
 /** The daily cave for day number `day`: generated at DAILY_LEVEL from the day, and proven. */
+const daily = new Map<number, Cave>();
 export function dailyCave(day: number): Cave {
-    const cv = proven(DAILY_LEVEL, Math.imul(day, 2654435761) >>> 0);
-    const date = new Date(day * 864e5).toISOString().slice(0, 10);
-    return { ...cv, name: `Daily cave ${date}` };
+    let cv = daily.get(day);
+    if (!cv) {
+        const date = new Date(day * 864e5).toISOString().slice(0, 10);
+        daily.set(day, (cv = { ...proven(DAILY_LEVEL, Math.imul(day, 2654435761) >>> 0), name: `Daily cave ${date}` }));
+    }
+    return cv;
 }
 
 /** A fresh gem rush cave (a random seed each time; no exit, so nothing to prove). */

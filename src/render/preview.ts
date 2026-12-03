@@ -92,7 +92,8 @@ export function animatePreviews(root: HTMLElement): () => void {
         cancelAnimationFrame(raf);
         scene.traverse((o) => {
             const mesh = o as THREE.Mesh;
-            mesh.geometry?.dispose();
+            // Shared meshes and materials (render/characters.ts caches) live on for the game.
+            if (!mesh.geometry?.userData.keep) mesh.geometry?.dispose();
             const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
             if (mat)
                 for (const mm of Array.isArray(mat) ? mat : [mat]) {
@@ -102,7 +103,7 @@ export function animatePreviews(root: HTMLElement): () => void {
                         (mm as THREE.MeshStandardMaterial).emissiveMap,
                     ])
                         t?.dispose();
-                    mm.dispose();
+                    if (!mm.userData.keep) mm.dispose();
                 }
         });
         renderer.dispose();

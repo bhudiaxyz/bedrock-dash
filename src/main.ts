@@ -8,7 +8,8 @@
  *
  * Operations
  *   - startup(): the boot sequence behind the splash, one STEPS stage at a time: detect the tier
- *     (or explain a missing WebGL2), bring the voxel emblem to life (render/emblem.ts), build the
+ *     (or explain a missing WebGL2), set its micro-voxel detail and mesh the shared boulders,
+ *     bring the voxel emblem to life (render/emblem.ts), build the
  *     View, build the attract cave, pre-compile the shaders (view.warmup), wait for fonts
  *     (capped at 1.5 s), then show the main menu. step() lights the splash's gem pips, names the
  *     stage, and yields two frames so it paints.
@@ -66,7 +67,9 @@ import {
     setupInput,
 } from "./player/input";
 import { detectTier, Governor, TIER_SETTINGS, type TierSettings } from "./render/tier";
+import { setVoxelDetail } from "./render/voxel";
 import { voxelEmblem } from "./render/emblem";
+import { boulderGeometries } from "./render/models";
 import { animatePreviews } from "./render/preview";
 import { View } from "./render/view";
 import { drawHud, message } from "./ui/hud";
@@ -143,6 +146,7 @@ let owed = 0;
 let lastRender = 0;
 let attract: Game;
 let attractTrace: number[] = [];
+const attractRuns = new Map<number, number[]>();
 let attractTick = 0;
 let attractK = 0;
 let game: Game | null = null;
@@ -168,6 +172,7 @@ const body = document.body;
 /** Boot stages, in order. The splash's gem pips light one stage at a time. */
 const STEPS = [
     "Sharpening the pick",
+    "Cutting the micro-voxels",
     "Shoring up the tunnels",
     "Digging cave 1",
     "Polishing the gems",
@@ -196,19 +201,24 @@ async function startup() {
             "Try a current Chrome, Edge, Firefox or Safari."
         );
     document.documentElement.dataset.tier = tier;
-    voxelEmblem($(".ls-emblem"));
-    await step(1);
     settings = TIER_SETTINGS[tier];
+    // Micro-voxel detail first: every model (the emblem included) is meshed once, at this level.
+    setVoxelDetail(settings.voxelSub);
+    await step(1);
+    // The shared, cached meshes (boulders) at this tier's detail, before anything uses them.
+    boulderGeometries();
+    voxelEmblem($(".ls-emblem"));
+    await step(2);
     view = new View($("#app"), settings);
     governor = new Governor(() => view.degrade());
     view.onContextLost = () => {
         if (game && !paused && game.phase !== "over") showPause("pause");
     };
-    await step(2);
-    nextAttract();
     await step(3);
-    await view.warmup(attract);
+    nextAttract();
     await step(4);
+    await view.warmup(attract);
+    await step(5);
     await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
     await step(STEPS.length);
     showMenu();
@@ -219,7 +229,10 @@ async function startup() {
 function nextAttract() {
     const n = ATTRACT[attractK++ % ATTRACT.length];
     const cv = caveFor(n);
-    attractTrace = solve(cv).trace;
+    // The solver's run of each attract cave, worked out once (the attract cycles round them).
+    let t = attractRuns.get(n);
+    if (!t) attractRuns.set(n, (t = solve(cv).trace));
+    attractTrace = t;
     attractTick = 0;
     attract = new Game(n, { cave: cv, mode: "single" });
     attract.onEvent = (e, c, r, s) => onEvent(attract, e, c, r, s);

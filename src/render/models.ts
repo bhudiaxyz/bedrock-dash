@@ -6,7 +6,8 @@
  *
  * Operations
  *   - boulderGeometries(): BOULDER_VARIANTS lumpy voxel boulders, each a seeded, noise-dented
- *     sphere of 1/8 voxels with lit tops and dark undersides (vertex colours, tinted per cave).
+ *     sphere of 1/8 voxels with lit tops and dark undersides (vertex colours, tinted per cave),
+ *     studded with half-size micro-voxels: pebbles, pits, lichen, and crystal glints on one.
  *   - gemGeometries(): two cuts, a brilliant (a faceted lathe) and an octahedron, flat-shaded so
  *     the facets catch the light as they turn.
  *   - glowTexture(): a soft radial dot for the additive halo behind each gem.
@@ -20,16 +21,35 @@
  */
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { COLORS, hdr, PALETTES } from "../core/palette";
 import { rng } from "../core/random";
-import { voxelGeometry, type Box, type Character } from "./characters";
+import type { Character } from "./characters";
+import { cached, setVoxelDetail, SUB, voxelGeometry, type Box } from "./voxel";
 import { caveTiles } from "./paint";
 
 export const BOULDER_VARIANTS = 4;
+
 /** Gem glow strength (bloom picks up anything above 1). */
 export const GEM_GLOW = 1.9;
 
+/**
+ * Boulders, meshed once and kept (marked userData.keep so cave rebuilds don't dispose them). A cave
+ * holds a hundred or more, so they mesh one micro-voxel level below everything else (SUB − 1): their
+ * half-voxel specks carry the texture, and the triangle count stays phone-friendly.
+ */
+let boulders: THREE.BufferGeometry[] | null = null;
 export function boulderGeometries() {
+    if (boulders) return boulders;
+    const keep = SUB;
+    setVoxelDetail(Math.max(1, SUB - 1));
+    boulders = buildBoulders();
+    setVoxelDetail(keep);
+    for (const g of boulders) g.userData.keep = true;
+    return boulders;
+}
+
+function buildBoulders() {
     return Array.from({ length: BOULDER_VARIANTS }, (_, v) => {
         const r = rng(7001 + v * 131);
         // A few random dents and bulges on a sphere of radius ~3.7 voxels.
@@ -54,12 +74,42 @@ export function boulderGeometries() {
                     const c = new THREE.Color(0xb8b0a4).multiplyScalar(Math.max(0.35, lit));
                     boxes.push([x, y, z, 1, 1, 1, c.getHex()]);
                 }
-        return voxelGeometry(boxes, [0, 0, 0]);
+        // Micro-voxels: half-size specks set into the surface: pale pebbles, dark pits, greenish
+        // lichen, and on one variant a few glinting crystals. Merged in, so instancing is unchanged.
+        const specks: Box[] = [];
+        for (let k = 0; k < 46; k++) {
+            const a = r() * Math.PI * 2,
+                b = Math.acos(2 * r() - 1),
+                rad = 7.2; // half-voxels: just proud of the 3.75-voxel surface
+            const x = Math.round(Math.sin(b) * Math.cos(a) * rad - 0.5),
+                y = Math.round(Math.cos(b) * rad - 0.5),
+                z = Math.round(Math.sin(b) * Math.sin(a) * rad - 0.5);
+            const kind = r();
+            const col =
+                v === 3 && kind < 0.12
+                    ? 0xc8f8ff
+                    : kind < 0.35
+                      ? 0xd8d0c0
+                      : kind < 0.6
+                        ? 0x4a443e
+                        : kind < 0.75
+                          ? 0x7a8a5a
+                          : 0xa49a8a;
+            specks.push([x, y, z, 1, 1, 1, col]);
+        }
+        const fine = voxelGeometry(specks, [0, 0, 0]).scale(0.5, 0.5, 0.5);
+        const merged = mergeGeometries([voxelGeometry(boxes, [0, 0, 0]), fine])!;
+        fine.dispose();
+        return merged;
     });
 }
 
 /** A round black voxel bomb with a brass band and a fuse stub on top (the fuse glow is view.ts's). */
 export function bombGeometry() {
+    return cached(`bombGeometry ${SUB}`, buildBomb);
+}
+
+function buildBomb() {
     const boxes: Box[] = [];
     for (let x = -3; x < 3; x++)
         for (let y = -3; y < 3; y++)
@@ -75,6 +125,10 @@ export function bombGeometry() {
 
 /** A chunky gold voxel key: a ring bow, a shaft and two teeth. */
 export function keyGeometry() {
+    return cached(`keyGeometry ${SUB}`, buildKey);
+}
+
+function buildKey() {
     const gold = 0xf0c040,
         dark = 0xb08820;
     const boxes: Box[] = [
@@ -90,6 +144,10 @@ export function keyGeometry() {
 }
 
 export function gemGeometries() {
+    return cached(`gemGeometries ${SUB}`, buildGems);
+}
+
+function buildGems() {
     const brilliant = new THREE.LatheGeometry(
         [
             new THREE.Vector2(0, -0.36),
