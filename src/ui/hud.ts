@@ -15,7 +15,8 @@
  *
  * Highlights
  *   - The gem counter turns to a flashing "exit open" once the quota is met; the clock turns red
- *     and blinks under ten seconds.
+ *     and blinks under ten seconds; while a cleared cave's clock is paid out (#hud.tally) the
+ *     clock and score glow and pulse.
  *
  * See also: main.ts, index.html (#hud), styles.css; CONTRIBUTING.md "8. UI, menus and progress".
  */
@@ -67,6 +68,7 @@ export function drawHud(g: Game, best: number, kind = "classic") {
     }
     flag("open", g.exitOpen);
     flag("low-time", g.phase === "play" && g.alive && g.time < 10);
+    flag("tally", g.phase === "complete" && g.time > 0);
 }
 
 export function message(text: string, ms = 1800) {

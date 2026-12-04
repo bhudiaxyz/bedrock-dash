@@ -468,12 +468,11 @@ function flash() {
     el.classList.add("on");
 }
 
-/** A collected gem flies from where it was to the HUD's gem counter. */
-function flyGem(c: number, r: number) {
-    const from = view.screenOf(c, r),
-        to = $(".h-need").getBoundingClientRect();
+/** A collected gem flies from where it was to the HUD's gem counter (or a time-bonus coin to the score). */
+function flyGem(c: number, r: number, to = $(".h-need").getBoundingClientRect(), cls = "gem-fly") {
+    const from = view.screenOf(c, r);
     const el = document.createElement("i");
-    el.className = "gem-fly";
+    el.className = cls;
     el.style.left = `${from.x}px`;
     el.style.top = `${from.y}px`;
     body.append(el);
@@ -493,6 +492,12 @@ function onEvent(g: Game, e: GameEvent, c: number, r: number, strength = 0) {
         view.halo(c, r, gem);
     }
     if (e === "open") view.burst(c, r, COLORS.exit, 60, 6);
+    if (e === "bonus") {
+        // The clock pays out at the exit: sparks with every payment, a bigger burst for the last.
+        const k = Math.min(strength, 30);
+        view.burst(c, r, COLORS.exit, 8 + k, 3 + k / 15, -2);
+        if (g.time <= 0) (view.burst(c, r, gem, 50, 6), view.halo(c, r, COLORS.exit));
+    }
     if (e === "dig") view.crumble(c, r);
     if (e === "thud" || e === "clink") view.impact(c, r, strength, e === "clink");
     if (e === "boom") {
@@ -505,6 +510,7 @@ function onEvent(g: Game, e: GameEvent, c: number, r: number, strength = 0) {
 
     sfx[e as keyof typeof sfx]?.();
     if (e === "gem" || e === "open") flyGem(c, r);
+    if (e === "bonus") flyGem(c, r, $("#h-score").getBoundingClientRect(), "gem-fly coin");
     if (e === "open") {
         flash();
         message(run.kind === "rush" ? "" : "The exit is open!");

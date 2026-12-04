@@ -30,7 +30,8 @@
  *                      (one try in PUSH_ODDS a tick), and with snap held grabs or digs the cell
  *                      next to it without moving. Into the open exit completes the cave.
  *   - phases: play → dead (explodes; 2 s, then a restart or game over) / complete (`result` holds
- *     the cave's points and 1-3 stars; the clock is paid out as score, then the next cave) / over.
+ *     the cave's points and 1-3 stars; the clock is paid out as score, a TALLY share a tick, each
+ *     a "bonus" event with the seconds paid as its strength, then the next cave) / over.
  *   - dx / dy: where each cell's contents moved from this tick, so the view can interpolate.
  *   - onEvent(e, c, r, strength): one callback for sounds and effects, with the cell it happened
  *     in; landings (thud / clink) carry how many cells the rock fell.
@@ -114,6 +115,12 @@ export const EXTRA_LIFE = 500;
 export const START_LIVES = 3;
 export const DEAD_PAUSE = 2.2;
 export const TIME_POINTS = 2;
+/**
+ * The clock pays out 1 / TALLY of what's left each tick (at least 2 s), so even a full clock is
+ * counted down in about two seconds, slowing as it nears zero. Whole seconds per tick, so the
+ * total paid is exactly ceil(time) seconds, as `result.points` counts it.
+ */
+export const TALLY = 3;
 /**
  * Boulder / gem aux bits: bit 0 falling; bits 2-4 a look variant that travels with the object;
  * bits 5-7 cells fallen so far (capped at 7), reported with the landing so impacts can scale.
@@ -305,7 +312,8 @@ export class Game {
 
     /** Run the ticks real time `dt` allows. `input` may be a function, asked once per tick (replays). */
     update(dt: number, input: Input | (() => Input)) {
-        this.acc += Math.min(dt, 0.25) * this.pace;
+        // A cleared cave's payout runs at full speed: the slower touch pace is for steering only.
+        this.acc += Math.min(dt, 0.25) * (this.phase === "complete" ? 1 : this.pace);
         while (this.acc >= TICK) {
             this.acc -= TICK;
             this.tick(typeof input === "function" ? input() : input);
@@ -332,10 +340,10 @@ export class Game {
         }
         if (this.phase === "complete") {
             if (this.time > 0) {
-                const d = Math.min(this.time, 2);
+                const d = Math.min(this.time, Math.max(2, Math.ceil(this.time / TALLY)));
                 this.time -= d;
                 this.add(Math.ceil(d) * TIME_POINTS);
-                this.onEvent("bonus", this.pc, this.pr);
+                this.onEvent("bonus", this.pc, this.pr, Math.ceil(d));
             } else if ((this.timer -= TICK) <= 0) {
                 if (this.mode === "classic") return this.load(this.n + 1);
                 this.phase = "over";

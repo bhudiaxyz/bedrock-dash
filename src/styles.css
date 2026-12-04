@@ -170,6 +170,24 @@ kbd {
     color: var(--danger);
     animation: blink 0.5s steps(2) infinite;
 }
+/* A cleared cave's clock paying out as score (hud.ts "tally"). */
+#hud.tally .h-time,
+#hud.tally #h-score {
+    color: var(--accent);
+    text-shadow: 0 0 10px var(--accent);
+    animation: tally 0.25s ease-out infinite;
+}
+#hud.tally #h-score {
+    display: inline-block;
+}
+@keyframes tally {
+    from {
+        transform: scale(1.18);
+    }
+    to {
+        transform: scale(1);
+    }
+}
 .h-name {
     position: absolute;
     top: calc(var(--hud) + 8px);
@@ -904,6 +922,14 @@ dl.bindings dd {
         transform 0.55s cubic-bezier(0.5, -0.4, 0.7, 1),
         opacity 0.55s ease-in;
 }
+/* A time-bonus coin flying from the exit to the score. */
+.gem-fly.coin {
+    width: 10px;
+    height: 10px;
+    margin: -5px 0 0 -5px;
+    background: var(--accent);
+    box-shadow: 0 0 12px var(--accent);
+}
 @media (prefers-reduced-motion: reduce) {
     .gem-fly {
         display: none;
@@ -971,7 +997,9 @@ dl.bindings dd {
     .ls-tip,
     #flash.on,
     #hud.open .h-need,
-    #hud.low-time .h-time {
+    #hud.low-time .h-time,
+    #hud.tally .h-time,
+    #hud.tally #h-score {
         animation: none;
     }
     #intro {

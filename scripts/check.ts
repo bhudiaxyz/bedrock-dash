@@ -42,6 +42,7 @@ import {
     SKILLS,
     SOLVE_MARGIN,
     TICK,
+    TIME_POINTS,
     type GameEvent,
     type Input,
 } from "../src/core/game";
@@ -237,11 +238,19 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     assert.ok(g.exitOpen && events.includes("open"), "the quota opens the exit");
     run(go("right"), 2);
     assert.equal(g.phase, "complete", "the open exit completes the cave");
+    // A full 999 s clock is the slowest payout; the whole finish (payout, then the hold) stays
+    // under 3 s of game time (4 s at touch pace).
+    g.time = 999;
     const before = g.score;
-    run(none, 80);
-    assert.ok(g.score > before, "time left is paid out");
-    run(none, 10);
+    let ticks = 0,
+        paid = 0;
+    for (; g.n === 0 && ticks < 100; ticks++) {
+        run(none, 1);
+        if (g.n === 0) paid = g.score - before;
+    }
+    assert.equal(paid, 999 * TIME_POINTS, "the payout is exactly the time bonus");
     assert.equal(g.n, 1, "the next cave loads");
+    assert.ok(ticks * TICK <= 3, `a cleared cave moves on within 3 s (took ${ticks * TICK} s)`);
 }
 {
     // A closed exit is a wall.
