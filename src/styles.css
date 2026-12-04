@@ -420,7 +420,7 @@ body.playing #boot {
 .ls-frame {
     position: relative;
     text-align: center;
-    padding: 24px;
+    padding: 16px 24px;
     max-width: 640px;
 }
 .ls-emblem {
@@ -464,7 +464,7 @@ body.playing #boot {
 }
 .ls-title {
     margin: 6px 0 4px;
-    font: clamp(44px, 11vmin, 104px) / 0.95 var(--display);
+    font: clamp(44px, 10vmin, 88px) / 0.95 var(--display);
     letter-spacing: 0.02em;
     /* Raster bars cut into the letters: hard bands, as an 8-bit machine changed colour per scan line. */
     background: linear-gradient(
@@ -487,7 +487,7 @@ body.playing #boot {
 .ls-sub {
     font-size: 17px;
     color: var(--ink);
-    margin: 16px 0 18px;
+    margin: 12px 0 8px;
     text-shadow: 0 2px 0 #000;
 }
 .ls-sub.error {
@@ -524,22 +524,64 @@ body.playing #boot {
 #boot.ready .ls-tip {
     display: none;
 }
+/* The main menu: a compact, centred grid of identical tiles (label over its hint; the same size
+ * on every screen), so the live attract cave behind it stays in view. Two columns, or one on
+ * phones in portrait; where it would fill too much of the screen it scrolls in a short window. */
 .ls-menu {
+    --mb-w: 200px;
+    --mb-h: 42px;
+    --mb-gap: 6px;
     display: none;
-    flex-direction: column;
-    gap: 10px;
-    align-items: center;
-    margin: 18px 0 10px;
+    grid-template-columns: repeat(2, var(--mb-w));
+    grid-auto-rows: var(--mb-h);
+    gap: var(--mb-gap);
+    justify-content: center;
+    margin: 14px 0 8px;
 }
 #boot.ready .ls-menu {
-    display: flex;
+    display: grid;
 }
-/* Wide enough screens: the (long) main menu in two columns, so it fits without scrolling. */
-@media (min-width: 640px) {
-    #boot.ready .ls-menu {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(260px, 1fr));
-        justify-items: stretch;
+.ls-menu .menu-btn {
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 1px;
+    padding: 4px 12px;
+    font-size: 15px;
+    line-height: 1.15;
+}
+.ls-menu .menu-btn :is(span, small) {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ls-menu .menu-btn small {
+    font-size: 12px;
+}
+/* The scrolling window: --rows tiles tall (a half tile showing there's more), with a fade at the
+ * edge; the extra bottom padding lets the last tile scroll clear of the fade. */
+@media (orientation: portrait) and (max-width: 600px), (max-height: 560px) {
+    .ls-menu {
+        max-height: calc(var(--mb-h) * var(--rows) + var(--mb-gap) * (var(--rows) - 0.5));
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scroll-snap-type: y proximity;
+        scroll-padding-bottom: 36px;
+        padding: 2px 4px 30px;
+        mask-image: linear-gradient(#000 0 80%, #0000);
+    }
+    .ls-menu .menu-btn {
+        scroll-snap-align: start;
+    }
+}
+/* Phones in portrait: one column, about 4½ tiles showing. */
+@media (orientation: portrait) and (max-width: 600px) {
+    .ls-menu {
+        --rows: 4.5;
+        grid-template-columns: var(--mb-w);
     }
 }
 .menu-btn,
@@ -593,7 +635,7 @@ body.playing #boot {
 .ls-homage {
     font-size: 12px;
     color: color-mix(in srgb, var(--dim) 80%, transparent);
-    margin-top: 18px;
+    margin-top: 10px;
 }
 @media (max-height: 560px) {
     .ls-emblem,
@@ -607,14 +649,14 @@ body.playing #boot {
     .ls-title span {
         display: inline;
     }
+    /* Short landscape screens: two columns, about 3½ rows showing. */
     .ls-menu {
-        flex-flow: row wrap;
-        justify-content: center;
-        max-width: 620px;
-        margin: 10px auto;
+        --rows: 3.5;
+        margin: 8px 0 4px;
     }
-    .menu-btn {
-        min-width: 250px;
+    .ls-controls,
+    .ls-best {
+        margin: 4px 0;
     }
 }
 

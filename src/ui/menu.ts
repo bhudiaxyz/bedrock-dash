@@ -114,8 +114,8 @@ function focusables(): HTMLElement[] {
 }
 
 /**
- * Spatial focus move: the nearest control in direction (dx, dy), so grids and the two-column
- * short-screen menu work with all four arrows. Nothing that way: step through document order.
+ * Spatial focus move: the nearest control in direction (dx, dy), so grids and the main menu's
+ * two- and three-column layouts work with all four arrows. Nothing that way: step through document order.
  */
 export function menuNav(dx: number, dy: number) {
     const els = focusables();
@@ -134,7 +134,10 @@ export function menuNav(dx: number, dy: number) {
         const d = along + 2 * Math.abs(dx ? ey : ex);
         if (along > 1 && d < bestD) ((bestD = d), (best = e));
     }
-    (best ?? els[(i + dx + dy + els.length) % els.length]).focus({ preventScroll: true });
+    const next = best ?? els[(i + dx + dy + els.length) % els.length];
+    next.focus({ preventScroll: true });
+    // The portrait menu scrolls in its own window: keep the focused tile in it.
+    next.scrollIntoView({ block: "nearest" });
 }
 
 export function menuSelect() {

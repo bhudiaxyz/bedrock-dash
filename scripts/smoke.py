@@ -5,7 +5,8 @@ Usage: python scripts/smoke.py [out_dir]   (needs `pip install playwright` + `pl
 
 Checks, on desktop (1280 x 720), a portrait phone (412 x 860, touch) and a landscape phone
 (860 x 412, touch):
-  - boot reaches the main menu with every item on screen, and no page errors occur;
+  - boot reaches the main menu with every item reachable on screen (the portrait menu scrolls),
+    and no page errors occur;
   - New game starts a run and the inbox hatches the digger;
   - moving (keys on desktop, the grab button on touch) works, and the HUD shows the cave;
   - pause opens and resumes.
@@ -34,9 +35,13 @@ def run(p, name, viewport, touch):
     page.wait_for_selector("#boot.ready .menu-btn", timeout=120_000)
     page.wait_for_timeout(800)
     page.screenshot(path=OUT / f"{name}-menu.png")
+    # Every item reachable on screen: the portrait menu scrolls in its own window, so each is
+    # scrolled into view first (as focus or a swipe would) and must then sit fully on screen.
     for b in page.query_selector_all(".ls-menu .menu-btn"):
+        b.evaluate("e => e.scrollIntoView({ block: 'nearest' })")
         box = b.bounding_box()
         assert box and box["y"] >= 0 and box["y"] + box["height"] <= viewport["height"], f"{name}: menu item off screen"
+    page.evaluate("document.querySelector('.ls-menu').scrollTop = 0")
 
     page.click(".ls-menu .menu-btn >> nth=0")
     page.wait_for_function("window.__game && window.__game.alive", timeout=60_000)
