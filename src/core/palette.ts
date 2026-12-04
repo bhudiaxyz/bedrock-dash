@@ -280,6 +280,10 @@ export const COLORS = {
     boomGem: 0x9af8ff,
     exit: 0xfff07a,
     magic: 0xc07aff,
+    /** Hot orange: hunters' trailing embers, explosion sparks. */
+    ember: 0xffb040,
+    /** Boulder stone (models.ts boulders, the emblem's pebbles, stones in the dirt). */
+    rock: 0xb8b0a4,
     /** Dig and landing dust (dim, so additive sparks stay under the bloom threshold). */
     dust: 0x5a4632,
     ui: {

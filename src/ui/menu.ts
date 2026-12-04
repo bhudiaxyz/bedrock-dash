@@ -50,7 +50,8 @@ export interface Action {
 let onSheetBack: (() => void) | null = null;
 let introTimer = 0;
 
-const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!;
+/** The first element matching `sel` (the page's fixed markup: it is always there). */
+export const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!;
 export const esc = (s: string) =>
     s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 

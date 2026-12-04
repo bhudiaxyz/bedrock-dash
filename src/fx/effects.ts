@@ -36,7 +36,7 @@
  * See also: render/view.ts (owner), main.ts (event → burst); CONTRIBUTING.md "7. Rendering".
  */
 import * as THREE from "three";
-import type { MoteKind } from "../core/palette";
+import { COLORS, type MoteKind } from "../core/palette";
 import { Particles } from "./particles";
 
 /** Per mote kind: speed range (world units/s, + is up), sideways wobble, brightness. */
@@ -340,7 +340,7 @@ export class Effects {
                 gravity: -0.35,
                 drag: 0.3,
             });
-        this.sparks(x, y, C0.setHex(gem ? 0x9af8ff : 0xffb040).multiplyScalar(2.5), 18, 6);
+        this.sparks(x, y, C0.setHex(gem ? COLORS.boomGem : COLORS.ember).multiplyScalar(2.5), 18, 6);
     }
 
     /** Small hot sparks flung out under gravity (explosions, a burning fuse). */

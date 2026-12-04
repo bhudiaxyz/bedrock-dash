@@ -25,7 +25,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { COLORS, hdr, PALETTES } from "../core/palette";
 import { rng } from "../core/random";
 import type { Character } from "./characters";
-import { cached, setVoxelDetail, SUB, voxelGeometry, type Box } from "./voxel";
+import { atDetail, cached, microGeometry, SUB, voxelGeometry, type Box } from "./voxel";
 import { caveTiles } from "./paint";
 
 export const BOULDER_VARIANTS = 4;
@@ -38,15 +38,8 @@ export const GEM_GLOW = 1.9;
  * holds a hundred or more, so they mesh one micro-voxel level below everything else (SUB − 1): their
  * half-voxel specks carry the texture, and the triangle count stays phone-friendly.
  */
-let boulders: THREE.BufferGeometry[] | null = null;
 export function boulderGeometries() {
-    if (boulders) return boulders;
-    const keep = SUB;
-    setVoxelDetail(Math.max(1, SUB - 1));
-    boulders = buildBoulders();
-    setVoxelDetail(keep);
-    for (const g of boulders) g.userData.keep = true;
-    return boulders;
+    return cached(`boulderGeometries ${SUB}`, () => atDetail(SUB - 1, buildBoulders));
 }
 
 function buildBoulders() {
@@ -71,7 +64,7 @@ function buildBoulders() {
                     if (d > rad) continue;
                     // Lit from above-left, darker below; a speckle so every voxel reads.
                     const lit = 0.72 + 0.22 * ((p[1] - p[0] * 0.4) / 4) + (r() - 0.5) * 0.16;
-                    const c = new THREE.Color(0xb8b0a4).multiplyScalar(Math.max(0.35, lit));
+                    const c = new THREE.Color(COLORS.rock).multiplyScalar(Math.max(0.35, lit));
                     boxes.push([x, y, z, 1, 1, 1, c.getHex()]);
                 }
         // Micro-voxels: half-size specks set into the surface: pale pebbles, dark pits, greenish
@@ -97,7 +90,7 @@ function buildBoulders() {
                           : 0xa49a8a;
             specks.push([x, y, z, 1, 1, 1, col]);
         }
-        const fine = voxelGeometry(specks, [0, 0, 0]).scale(0.5, 0.5, 0.5);
+        const fine = microGeometry(specks);
         const merged = mergeGeometries([voxelGeometry(boxes, [0, 0, 0]), fine])!;
         fine.dispose();
         return merged;

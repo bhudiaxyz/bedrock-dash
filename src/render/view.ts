@@ -70,7 +70,7 @@ import {
     keyGeometry,
 } from "./models";
 import { creatureModel, diggerModel, type Character, type CreatureKind, type Mode } from "./characters";
-import { cached, SUB, VOX, voxelGeometry, type Box } from "./voxel";
+import { cached, microGeometry, SUB, VOX, voxelGeometry, type Box } from "./voxel";
 
 const DEPTH = 1;
 const FOV = 32;
@@ -108,6 +108,8 @@ const STONE_VARIANTS = 3,
     STONE_DEPTH = 2;
 /** Glow-worms on the back wall (seen only where tunnels open onto it). */
 const GLOW_WORMS = 40;
+/** The share of the tier's particle budget the cave's ambient motes may hold. */
+const MOTE_SHARE = 1 / 8;
 /** The open exit's frame: 16 voxels round the cell's edge, in order round it (for the chase). */
 const FRAME = Array.from({ length: 16 }, (_, k) => {
     const side = Math.floor(k / 4),
@@ -634,7 +636,7 @@ export class View {
                         this.effects.burst(
                             x - p.face * 0.3,
                             y + 0.05,
-                            this.col.setHex(tile === T.HUNTER ? 0xffb040 : this.theme.gem).multiplyScalar(1.6),
+                            this.col.setHex(tile === T.HUNTER ? COLORS.ember : this.theme.gem).multiplyScalar(1.6),
                             1,
                             0.4,
                             tile === T.HUNTER ? -0.8 : 0.3
@@ -891,9 +893,13 @@ export class View {
         const tiles = caveTiles(th, seed);
         const dirt = dirtTextures(th, seed);
         this.caveTex = [back.map, back.glow, ...Object.values(tiles), ...dirt];
+        // Anisotropic filtering keeps the block faces' textures crisp where the camera sees them at
+        // an angle (the tops and sides round tunnels); capped by the tier and by what the GPU offers.
+        const aniso = Math.min(this.ts.anisotropy, this.renderer.capabilities.getMaxAnisotropy());
+        for (const t of this.caveTex) t.anisotropy = aniso;
         this.hemi.color.setHex(th.sky);
         this.hemi.groundColor.setHex(th.ground);
-        this.effects.motes(th.motes, th.mote, Math.round(this.ts.particles / 8), cv.w, cv.h);
+        this.effects.motes(th.motes, th.mote, Math.round(this.ts.particles * MOTE_SHARE), cv.w, cv.h);
         const size = cv.w * cv.h;
         const shadows = <O extends THREE.Object3D>(o: O, cast = true) => {
             o.castShadow = cast && this.ts.shadowMap > 0;
@@ -1179,7 +1185,7 @@ function rimGeometry() {
  */
 function stoneGeometry(v: number) {
     const r = rng(6100 + v * 37);
-    const COLS = [0xb8b0a4, 0x8a8278, 0x6a625a, 0xd8ccb8, 0x9a7a5a];
+    const COLS = [COLORS.rock, 0x8a8278, 0x6a625a, 0xd8ccb8, 0x9a7a5a];
     const boxes: Box[] = [];
     for (let k = 0; k < 6; k++) {
         const w = r() < 0.4 ? 2 : 1,
@@ -1194,7 +1200,7 @@ function stoneGeometry(v: number) {
             COLS[Math.floor(r() * COLS.length)],
         ]);
     }
-    return voxelGeometry(boxes, [8, 8, 0]).scale(0.5, 0.5, 0.5).translate(0, 0, 0.46);
+    return microGeometry(boxes, [8, 8, 0]).translate(0, 0, 0.46);
 }
 
 /** Four raised rivets near a steel block's corners (steel faces sit at z = 0.5). */
@@ -1205,7 +1211,7 @@ function rivetGeometry() {
         [2, 12, 0, 2, 2, 1, 0xffffff],
         [12, 12, 0, 2, 2, 1, 0xffffff],
     ];
-    return voxelGeometry(boxes, [8, 8, 0]).scale(0.5, 0.5, 0.5).translate(0, 0, 0.5);
+    return microGeometry(boxes, [8, 8, 0]).translate(0, 0, 0.5);
 }
 
 function hash(x: number, y: number) {

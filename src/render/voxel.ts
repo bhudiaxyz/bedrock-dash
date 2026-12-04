@@ -159,6 +159,31 @@ export function voxelGeometry(boxes: Box[], centre = [0, 0, 0]) {
     return geometry(solid).translate(-centre[0] * VOX, -centre[1] * VOX, -centre[2] * VOX);
 }
 
+/** A micro-voxel's size, in macro voxels: the half-size detail layer. */
+export const MICRO = 0.5;
+
+/**
+ * Half-size detail as one geometry: `boxes` and `centre` in micro voxels (twice the macro grid),
+ * so the result lines up with a macro model built on the same origin.
+ */
+export function microGeometry(boxes: Box[], centre = [0, 0, 0]) {
+    return voxelGeometry(boxes, centre).scale(MICRO, MICRO, MICRO);
+}
+
+/**
+ * Builds something at another detail level (`sub` micro voxels per macro voxel), then restores
+ * SUB: for models drawn so often that they mesh coarser than the rest (models.ts boulders).
+ */
+export function atDetail<T>(sub: number, make: () => T): T {
+    const keep = SUB;
+    setVoxelDetail(Math.max(1, sub));
+    try {
+        return make();
+    } finally {
+        setVoxelDetail(keep);
+    }
+}
+
 // ---- Caches: meshes and materials are built once and shared ----------------------------------------
 
 /**
@@ -175,7 +200,7 @@ function meshed(boxes: Box[], half: boolean) {
         const make = (f: FaceSet) => {
             if (!f.pos.length) return undefined;
             const g = geometry(f);
-            if (half) g.scale(0.5, 0.5, 0.5);
+            if (half) g.scale(MICRO, MICRO, MICRO);
             g.userData.keep = true;
             return g;
         };

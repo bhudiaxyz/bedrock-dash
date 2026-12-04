@@ -6,12 +6,15 @@
  *   desktops get the full look. A cave of voxels is cheap, so the tiers only trade
  *   resolution, anti-aliasing, bloom and particle count.
  *     high         desktop discrete GPU / Apple Silicon: DPR 2, 4x MSAA, bloom, soft shadows,
- *                  AO, uncapped frame rate, 3 micro voxels per macro voxel (2 on phones and mid,
- *                  1 on low: voxelSub)
- *     mobile-high  flagship phone / tablet, any WebGL2 iPad / iPhone: DPR 2 (≤ 3.7 MP), 2x MSAA,
- *                  bloom, soft shadows, 60 fps cap
- *     mid          modern integrated GPU, 2019-21 phones: DPR 1.5 (≤ 2.1 MP), 2x MSAA, bloom, 60 fps
+ *                  AO, 8x anisotropic filtering, uncapped frame rate
+ *     mobile-high  flagship phone / tablet (Adreno 730+, Xclipse, Mali-G710+), any WebGL2 iPad /
+ *                  iPhone: DPR 2 (≤ 3.7 MP), 2x MSAA, bloom, soft shadows, 4x aniso, 60 fps cap
+ *     mid          modern integrated GPU, 2019-23 phones: DPR 1.5 (≤ 2.1 MP), 2x MSAA, bloom,
+ *                  hard shadows, 4x aniso, 60 fps
  *     low          older Intel UHD/HD, budget phones, software GL: DPR 1, no MSAA, no bloom, 60 fps
+ *   Every tier but low meshes 2 micro voxels per macro voxel (voxelSub; low: 1). A third level
+ *   would be under 3 px on screen at the game's camera distance (a cell is about 64 px tall on
+ *   an 800 px screen), so it would cost triangles and boot time for nothing visible.
  *
  * Operations
  *   - TIER_SETTINGS: one row per tier.
@@ -46,8 +49,10 @@ export interface TierSettings {
     particles: number;
     /** Ground-truth ambient occlusion (GTAOPass): contact shadows where blocks meet. */
     ao: boolean;
-    /** Micro voxels per macro voxel on every model (render/characters.ts SUB; 1 = macro only). */
+    /** Micro voxels per macro voxel on every model (render/voxel.ts SUB; 1 = macro only). */
     voxelSub: number;
+    /** Most anisotropic filtering on the cave's textures (1 = off; capped by the GPU). */
+    anisotropy: number;
 }
 
 const MP = 1e6;
@@ -62,7 +67,8 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         softShadows: true,
         particles: 600,
         ao: true,
-        voxelSub: 3,
+        voxelSub: 2,
+        anisotropy: 8,
     },
     "mobile-high": {
         dprCap: 2,
@@ -75,6 +81,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         particles: 400,
         ao: false,
         voxelSub: 2,
+        anisotropy: 4,
     },
     mid: {
         dprCap: 1.5,
@@ -82,11 +89,13 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         maxFps: 60,
         msaa: 2,
         bloom: true,
-        shadowMap: 0,
+        // Hard-edged (no PCF softening); the Governor turns them off if frames run slow.
+        shadowMap: 1024,
         softShadows: false,
         particles: 400,
         ao: false,
         voxelSub: 2,
+        anisotropy: 4,
     },
     low: {
         dprCap: 1,
@@ -99,8 +108,15 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         particles: 200,
         ao: false,
         voxelSub: 1,
+        anisotropy: 1,
     },
 };
+
+/** Mobile GPU generations at which a tier starts (model numbers from the renderer string). */
+const ADRENO_HIGH = 730,
+    ADRENO_MID = 630,
+    MALI_HIGH = 710,
+    MALI_MID = 76;
 
 export interface GpuProbe {
     renderer: string;
@@ -118,11 +134,13 @@ export function classifyGpu(p: GpuProbe): Tier {
         if (/apple/.test(r)) return "mobile-high";
         // PowerVR (MediaTek Helio and other budget SoCs): low, whatever the core count.
         if (/powervr/.test(r)) return "low";
+        // Adreno: 730+ flagships (8 Gen 1 on, e.g. the Galaxy S22) are mobile-high; the 7xx below
+        // that are mid-range parts (7-series Snapdragons), mid with the 640-6xx flagships of 2019-21.
         const adreno = /adreno[^0-9]*(\d{3})/.exec(r);
-        if (adreno) return +adreno[1] >= 700 ? "mobile-high" : +adreno[1] >= 630 ? "mid" : "low";
+        if (adreno) return +adreno[1] >= ADRENO_HIGH ? "mobile-high" : +adreno[1] >= ADRENO_MID ? "mid" : "low";
         if (/xclipse|immortalis/.test(r)) return "mobile-high";
         const mali = /mali-g(\d+)/.exec(r);
-        if (mali) return +mali[1] >= 710 ? "mobile-high" : +mali[1] >= 76 ? "mid" : "low";
+        if (mali) return +mali[1] >= MALI_HIGH ? "mobile-high" : +mali[1] >= MALI_MID ? "mid" : "low";
         return p.cores >= 8 ? "mid" : "low";
     }
     if (p.cores <= 2) return "low";

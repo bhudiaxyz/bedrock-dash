@@ -52,7 +52,7 @@ import { joyDirection, JoyPad } from "../src/player/joy";
 import { difficulty, isIntermission, MAX_DIFFICULTY_AT, MECHANICS, type Difficulty } from "../src/core/difficulty";
 import { CREATURES, creatureFor } from "../src/render/characters";
 import { setVoxelDetail, voxelFaces } from "../src/render/voxel";
-import { classifyGpu, Governor, type Tier } from "../src/render/tier";
+import { classifyGpu, Governor, TIER_SETTINGS, type Tier } from "../src/render/tier";
 
 const none: Input = { up: false, down: false, left: false, right: false, snap: false };
 const go = (k: keyof Input, snap = false): Input => ({ ...none, [k]: true, snap });
@@ -142,7 +142,7 @@ const go = (k: keyof Input, snap = false): Input => ({ ...none, [k]: true, snap 
 
 // 3. Rules.
 function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
-    const g = new Game(0);
+    const g = new Game(0, { caves: caveFor });
     g.load(0, parseCave(rows, o));
     const events: GameEvent[] = [];
     g.onEvent = (e) => events.push(e);
@@ -156,7 +156,7 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     return { g, events, run, at: (c: number, r: number) => g.cells[r * g.w + c] };
 }
 {
-    const g = new Game(0);
+    const g = new Game(0, { caves: caveFor });
     g.load(0, parseCave(["WWWWW", "WP..W", "WWWWW"]));
     const events: GameEvent[] = [];
     g.onEvent = (e) => events.push(e);
@@ -166,7 +166,7 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
 }
 {
     // A blast that catches the inbox before it hatches is a death, not a cave with no digger.
-    const g = new Game(0);
+    const g = new Game(0, { caves: caveFor });
     g.load(0, parseCave(["WWWWWWW", "WP    W", "WWWWWWW"]));
     g.explode(1 * g.w + 2, T.BOOM); // a blast in the cell beside the inbox
     assert.equal(g.phase, "dead", "an exploded inbox costs a life");
@@ -295,7 +295,7 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
 }
 {
     // A landing reports how far the rock fell.
-    const g = new Game(0);
+    const g = new Game(0, { caves: caveFor });
     g.load(0, parseCave(["WWWWW", "W o W", "W   W", "W   W", "W   W", "W.P.W", "WWWWW"]));
     const s = g.cave.start;
     g.cells[s.r * g.w + s.c] = T.PLAYER;
@@ -310,9 +310,9 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     // Difficulty: Easy asks for fewer gems and gives more lives; Hard's clock never goes under
     // what the solver needed (with margin); a cleared cave scores stars.
     const cv = caveFor(10);
-    const easy = new Game(10, { skill: "easy" }),
-        hard = new Game(10, { skill: "hard" }),
-        normal = new Game(10);
+    const easy = new Game(10, { skill: "easy", caves: caveFor }),
+        hard = new Game(10, { skill: "hard", caves: caveFor }),
+        normal = new Game(10, { caves: caveFor });
     assert.ok(easy.need < normal.need && easy.lives === SKILLS.easy.lives, "Easy: smaller quota, more lives");
     assert.ok(
         hard.time < normal.time && hard.time >= (cv.solved ?? 0) * SOLVE_MARGIN,
@@ -382,7 +382,7 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
 }
 {
     // Easy rewinds a death once per cave: no life lost, play goes on.
-    const g = new Game(0, { skill: "easy" });
+    const g = new Game(0, { skill: "easy", caves: caveFor });
     g.load(0, parseCave(["WWWWWWWWWWWWW", "WP         fW", "WWWWWWWWWWWWW"], { need: 5 }));
     const events: GameEvent[] = [];
     g.onEvent = (e) => events.push(e);
@@ -419,7 +419,7 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
 }
 {
     // Pace scales game time: at 0.75, one real second runs six ticks, not eight.
-    const g = new Game(0);
+    const g = new Game(0, { caves: caveFor });
     g.load(0, parseCave(["WWWWW", "WP..W", "WWWWW"]));
     g.pace = 0.75;
     for (let i = 0; i < 20; i++) g.update(0.05, none);
@@ -514,7 +514,25 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
         [tier("Apple GPU", false, 8), "high"],
         [tier("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)", false), "low"],
         [tier("Adreno (TM) 730", true, 8, 2), "low"],
+        // Devices up to about seven years old, and the ones named in the brief.
+        [tier("Apple GPU", true, 6, undefined), "mobile-high"], // any WebGL2 iPad / iPhone
+        [tier("Adreno (TM) 830", true), "mobile-high"],
+        [tier("Adreno (TM) 710", true), "mid"], // mid-range 7-series Snapdragon
+        [tier("Adreno (TM) 650", true), "mid"], // 2020 flagship
+        [tier("Adreno (TM) 616", true), "low"], // 2019 mid-range
+        [tier("Mali-G78 MP14", true), "mid"],
+        [tier("Mali-G57 MC2", true), "low"],
+        [tier("Mali-G72 MP3", true), "low"],
+        [tier("Mali-G715 Immortalis MC11", true), "mobile-high"],
+        [tier("ANGLE (Intel, Intel(R) Arc(TM) Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)", false), "mid"],
+        [tier("ANGLE (AMD, AMD Radeon(TM) Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)", false), "mid"],
+        [tier("ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)", false), "mid"],
+        [tier("Apple M2", false, 8), "high"],
+        [tier("Apple GPU", false, 4), "mid"], // an Intel Mac in Safari
+        [tier("", false, 4), "low"], // renderer hidden (privacy settings), few cores
     ];
+    for (const t of Object.values(TIER_SETTINGS))
+        assert.ok(t.voxelSub >= 1 && t.voxelSub <= 2, "micro-voxel detail stays at 1-2 (finer is invisible at play distance)");
     cases.forEach(([got, want], i) => assert.equal(got, want, `tier case ${i}`));
     let steps = 0;
     const gov = new Governor(() => ++steps < 3);

@@ -36,6 +36,7 @@
 import * as THREE from "three";
 import { rng } from "../core/random";
 import {
+    COLORS,
     DIRT_STYLES,
     WALL_STYLES,
     type BrickStyle,
@@ -673,9 +674,9 @@ export function caveTiles(th: Theme, seed: number) {
         (g) => {
             g.fillStyle = "#000";
             g.fillRect(0, 0, 16, 16);
-            g.fillStyle = css(0xc07aff, 1.2);
+            g.fillStyle = css(COLORS.magic, 1.2);
             for (const [x, y, w, h] of runes) g.fillRect(x, y, w, h);
-            g.fillStyle = css(0xc07aff, 0.5);
+            g.fillStyle = css(COLORS.magic, 0.5);
             for (let y = 3; y < 16; y += 4) g.fillRect(0, y, 16, 1);
         },
         seed + 14

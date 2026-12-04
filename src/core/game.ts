@@ -6,9 +6,12 @@
  *   DOM, no three.js, so it runs headless in scripts/check.ts. Rendering reads it, never writes.
  *
  * Operations
- *   - new Game(n, { demo, skill, cave }): starts at cave n (0-based; `cave` overrides it, for the
- *     solver). Demo games (the title screen's attract mode) run the cave with no digger and no
- *     clock. `skill` (SKILLS) sets the quota share (`need`), the clock and starting lives.
+ *   - new Game(n, { demo, skill, cave, mode, caves }): starts at cave n (0-based; `cave` overrides
+ *     it, for the solver). `caves(n)` supplies caves when none is given and when a classic run
+ *     moves on (main.ts passes world/levels.ts caveFor; injected, so core never imports the
+ *     levels and their solver, which imports this). Demo games (the title screen's attract mode)
+ *     run the cave with no digger and no clock. `skill` (SKILLS) sets the quota share (`need`),
+ *     the clock and starting lives.
  *   - hurry(): a fresh press with the digger standing runs the next tick at once (no start lag).
  *   - update(dt, input): accumulates real time × pace and runs fixed ticks (TICK, 8 Hz at pace 1:
  *     one cell a tick).
@@ -48,7 +51,6 @@
  */
 import { rng } from "./random";
 import { T, type Cave } from "../world/caves";
-import { caveFor } from "../world/levels";
 import { decode, encode } from "./replay";
 
 export type GameEvent =
@@ -227,12 +229,27 @@ export class Game {
     private nextExtra = EXTRA_LIFE;
     private rand: () => number = Math.random;
 
-    constructor(n = 0, opts: { demo?: boolean; skill?: Skill; cave?: Cave; mode?: Mode } = {}) {
+    /**
+     * Where cave n comes from when a run moves on or starts without one (world/levels.ts caveFor,
+     * passed in by the caller so this module needn't import the levels, whose solver imports it).
+     */
+    private caves?: (n: number) => Cave;
+
+    constructor(
+        n = 0,
+        opts: { demo?: boolean; skill?: Skill; cave?: Cave; mode?: Mode; caves?: (n: number) => Cave } = {}
+    ) {
         this.demo = !!opts.demo;
         this.skill = opts.skill ?? "normal";
         this.mode = opts.mode ?? "classic";
         this.lives = SKILLS[this.skill].lives;
+        this.caves = opts.caves;
         this.load(n, opts.cave);
+    }
+
+    private caveAt(n: number): Cave {
+        if (!this.caves) throw new Error(`Game: cave ${n} needed, but no cave source was given`);
+        return this.caves(n);
     }
 
     /** 0..1 between the last tick and the next. */
@@ -244,7 +261,7 @@ export class Game {
     }
 
     /** Load cave n; `cv` overrides the cave itself (a restart reuses the current one). */
-    load(n: number, cv = caveFor(n), rewinding = false) {
+    load(n: number, cv = this.caveAt(n), rewinding = false) {
         if (!rewinding) this.rewound = false;
         this.rewindDue = false;
         this.start = { score: this.score, lives: this.lives, nextExtra: this.nextExtra };

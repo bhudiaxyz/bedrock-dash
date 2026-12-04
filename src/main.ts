@@ -55,12 +55,8 @@ import {
     recordRush,
     save,
     saveReplay,
-    addLocalScore,
-    localQualifies,
-    setName,
     setSkill,
 } from "./core/save";
-import { NAME_MAX, scoreboard, type ScoreRow } from "./db/scores";
 import { isMuted, setMusicIntensity, sfx, suspendAudio, toggleMute, unlock } from "./fx/audio";
 import {
     clearInput,
@@ -82,10 +78,11 @@ import { animatePreviews } from "./render/preview";
 import { View } from "./render/view";
 import { drawHud, message } from "./ui/hud";
 import { caveFromCode, openEditor } from "./ui/editor";
+import { hallOfFame, highScores, offerScore } from "./ui/scores";
 import {
+    $,
     caveSelectBody,
     closeSheet,
-    esc,
     hideIntro,
     howToBody,
     menuBack,
@@ -175,7 +172,6 @@ let lastInput = performance.now();
 /** A cave shared by link (#cave=…). */
 const shared = location.hash.startsWith("#cave=") ? caveFromCode(location.hash.slice(6)) : null;
 
-const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!;
 const body = document.body;
 
 /** Boot stages, in order. The splash's gem pips light one stage at a time. */
@@ -322,105 +318,6 @@ function caveSelect() {
     });
 }
 
-/** The online board (classic runs only: daily, rush and custom scores don't compare). */
-const board = scoreboard("bedrock_dash");
-
-function scoresBody(rows: ScoreRow[], mine?: ScoreRow, empty = "No scores yet. Be the first on the board.") {
-    if (!rows.length) return `<p class="cr-note">${empty}</p>`;
-    const li = (r: ScoreRow) =>
-        `<li${r === mine ? ` class="mine"` : ""}><span>${esc(r.username)}</span><em>${esc(r.level_reached ?? "")}</em><b>${r.score}</b></li>`;
-    return `<ol class="scores">${rows.map(li).join("")}</ol>`;
-}
-
-/** A scores sheet; `then` runs on Back (the game-over panel gets its focus back). */
-function scoresSheet(title: string, body: string, then?: () => void) {
-    const back = () => (closeSheet(), then?.());
-    showSheet({ title, body, actions: [{ label: "Back", primary: true, kbd: "Esc", action: back }], onBack: back });
-}
-
-/** This device's High scores (save.scores); `mine` is highlighted. */
-function highScores(then?: () => void, mine?: ScoreRow) {
-    const note = save.best
-        ? `<p class="cr-note">On this device. Your best is ${save.best}.</p>`
-        : `<p class="cr-note">On this device.</p>`;
-    scoresSheet("High scores", note + scoresBody(save.scores, mine, "No scores yet. Finish a game to set one."), then);
-}
-
-/** The online Hall of Fame (board); the row matching `mine` is highlighted. */
-async function hallOfFame(then?: () => void, mine?: { username: string; score: number }) {
-    const open = (body: string) => scoresSheet("Hall of fame", body, then);
-    if (!board.enabled) return open(`<p class="cr-note">The Hall of Fame isn't available in this version.</p>`);
-    open(`<p class="cr-note">Loading&hellip;</p>`);
-    try {
-        const rows = await board.top();
-        const hit = mine && rows.find((r) => r.username === mine.username && r.score === mine.score);
-        if (sheetOpen()) open(scoresBody(rows, hit));
-    } catch (err) {
-        console.warn(err);
-        if (sheetOpen()) open(`<p class="cr-note">The Hall of Fame can't be reached right now.</p>`);
-    }
-}
-
-/**
- * At a classic game over: if the score makes this device's High scores or the online Hall of Fame,
- * one name prompt signs both it qualifies for, then shows the best table it made. Skipping still
- * keeps the run on this device (under the last name used).
- */
-async function offerScore(g: Game) {
-    const local = localQualifies(g.score);
-    let fame = false;
-    if (board.enabled)
-        try {
-            fame = board.qualifies(g.score, await board.top());
-        } catch (err) {
-            console.warn(err);
-        }
-    if (game !== g || (!local && !fame) || sheetOpen()) return;
-    const level = `Cave ${g.n + 1} · ${g.cave.name}`;
-    const refocus = () => showPause("over");
-    const form = document.createElement("form");
-    form.className = "name-form";
-    const made =
-        fame && local ? "your High scores and the Hall of Fame" : fame ? "the Hall of Fame" : "your High scores";
-    form.innerHTML = `<p class="cr-note">Score ${g.score} makes ${made}. Sign it, digger.</p>
-<label for="hs-name">Your name</label>
-<input id="hs-name" name="name" maxlength="${NAME_MAX}" autocomplete="nickname" spellcheck="false" required />`;
-    const input = form.querySelector("input")!;
-    input.value = save.name;
-    const send = async () => {
-        const name = input.value.trim().slice(0, NAME_MAX);
-        if (!name) return input.focus();
-        setName(name);
-        const row = local ? addLocalScore(name, g.score, level) : undefined;
-        if (fame)
-            try {
-                await board.submit(name, g.score, level);
-            } catch (err) {
-                console.warn(err);
-            }
-        if (!sheetOpen()) return;
-        if (fame) hallOfFame(refocus, { username: name, score: g.score });
-        else highScores(refocus, row);
-    };
-    const skip = () => {
-        if (local) addLocalScore(save.name || "Digger", g.score, level);
-        closeSheet();
-        refocus();
-    };
-    form.addEventListener("submit", (e) => (e.preventDefault(), send()));
-    showSheet({
-        title: "New high score",
-        body: form,
-        actions: [
-            { label: "Submit", kbd: "Enter", primary: true, action: send },
-            { label: "Skip", kbd: "Esc", action: skip },
-        ],
-        onBack: skip,
-    });
-    input.focus({ preventScroll: true });
-    input.select();
-}
-
 /** Watch cave n's best recorded run. */
 function watch(n: number) {
     const rep = loadReplay(n);
@@ -463,7 +360,7 @@ function startRun(r: Run, skill = save.skill, deaths = 0) {
     run = r;
     // Daily caves and gem rush play at Normal, so everyone's scores compare.
     const sk = r.kind === "daily" || r.kind === "rush" ? "normal" : skill;
-    game = new Game(r.n, { skill: sk, cave: r.cave, mode: MODE[r.kind] });
+    game = new Game(r.n, { skill: sk, cave: r.cave, mode: MODE[r.kind], caves: caveFor });
     if (deaths) {
         // A replay reseeds the attempt it recorded (its death count seeds the randomness).
         game.deaths = deaths;
@@ -576,7 +473,13 @@ function onEvent(g: Game, e: GameEvent, c: number, r: number, strength = 0) {
         if (run.kind === "classic") record(g.score, g.n);
         if (run.kind === "rush") recordRush(g.got);
         showPause("over");
-        if (run.kind === "classic") offerScore(g);
+        if (run.kind === "classic")
+            offerScore(
+                g.score,
+                `Cave ${g.n + 1} · ${g.cave.name}`,
+                () => game === g,
+                () => showPause("over")
+            );
     }
 }
 

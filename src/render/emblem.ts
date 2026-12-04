@@ -21,9 +21,9 @@
  * See also: index.html (.ls-emblem), main.ts (startup), render/models.ts.
  */
 import * as THREE from "three";
-import { hdr } from "../core/palette";
+import { COLORS, hdr } from "../core/palette";
 import { rng } from "../core/random";
-import { voxelGeometry, VOX, type Box } from "./voxel";
+import { microGeometry, voxelGeometry, VOX, type Box } from "./voxel";
 import { boulderGeometries, GEM_GLOW, gemGeometries, glowTexture } from "./models";
 
 const SIZE = 128;
@@ -73,11 +73,11 @@ export function voxelEmblem(host: HTMLElement): boolean {
     // Micro-voxels on the seam (half-size, in half-voxel units: the seam is 32 × 4 × 6 of them):
     // pebbles and crumbs along the top, stones set into the front, crumbs hanging underneath.
     const fine: Box[] = [];
-    const PEBBLE = [0xb8b0a4, 0x8a8278, 0xd08a4a, 0x6a3e1a];
+    const PEBBLE = [COLORS.rock, 0x8a8278, 0xd08a4a, 0x6a3e1a];
     for (let k = 0; k < 18; k++) fine.push([Math.floor(r() * 32), 4, Math.floor(r() * 6), 1, 1, 1, PEBBLE[k % 4]]);
     for (let k = 0; k < 8; k++) fine.push([Math.floor(r() * 32), 1 + Math.floor(r() * 2), 6, 1, 1, 1, PEBBLE[k % 2]]);
     for (let k = 0; k < 8; k++) fine.push([Math.floor(r() * 32), -1, Math.floor(r() * 6), 1, 1, 1, 0x6a3e1a]);
-    const specks = new THREE.Mesh(voxelGeometry(fine, [16, 2, 3]).scale(0.5, 0.5, 0.5), std({ vertexColors: true }));
+    const specks = new THREE.Mesh(microGeometry(fine, [16, 2, 3]), std({ vertexColors: true }));
     specks.scale.setScalar(SEAM);
     emblem.add(specks);
 

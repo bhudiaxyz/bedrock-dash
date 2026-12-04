@@ -20,8 +20,8 @@
  *     DAILY_LEVEL) and a gem rush cave (random each time, built at RUSH_LEVEL).
  *
  * Highlights
- *   - core/game.ts imports caveFor and this module imports the solver, which imports Game: a
- *     cycle that is safe because nothing in any of them runs at import time.
+ *   - No import cycle: this module imports the solver, which imports Game; Game gets caveFor
+ *     passed in (its `caves` option) rather than importing it.
  *
  * See also: world/caves.ts, world/solver.ts; CONTRIBUTING.md "5. Generation and difficulty".
  */
