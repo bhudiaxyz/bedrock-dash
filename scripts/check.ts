@@ -47,7 +47,7 @@ import {
     type Input,
 } from "../src/core/game";
 import { decode, pack, unpack } from "../src/core/replay";
-import { addLocalScore, LOCAL_MAX, localQualifies, save } from "../src/core/save";
+import { addLocalScore, LOCAL_MAX, localQualifies, save } from "../src/store/local_scores";
 import { joyDirection, JoyPad } from "../src/player/joy";
 import { difficulty, isIntermission, MAX_DIFFICULTY_AT, MECHANICS, type Difficulty } from "../src/core/difficulty";
 import { CREATURES, creatureFor } from "../src/render/characters";

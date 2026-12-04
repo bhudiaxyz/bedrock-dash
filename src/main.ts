@@ -56,7 +56,7 @@ import {
     save,
     saveReplay,
     setSkill,
-} from "./core/save";
+} from "./store/local_scores";
 import { isMuted, setMusicIntensity, sfx, suspendAudio, toggleMute, unlock } from "./fx/audio";
 import {
     clearInput,

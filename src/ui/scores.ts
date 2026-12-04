@@ -2,7 +2,7 @@
  * Scores — the two top-ten tables of classic runs as sheets, and the game-over name prompt.
  *
  * Purpose
- *   High scores (this device, core/save.ts) and the Hall of fame (online, db/scores.ts on the
+ *   High scores (this device, store/local_scores.ts) and the Hall of fame (online, store/remote_scores.ts on the
  *   SCHEMA schema) look alike; a classic game over good enough for either signs each it makes.
  *
  * Operations
@@ -19,10 +19,10 @@
  *   - Names and levels go into the markup through esc(); the name field is capped at NAME_MAX.
  *   - Daily, rush and custom runs never come here: their scores don't compare.
  *
- * See also: core/save.ts, db/scores.ts, main.ts (menu, game over); CONTRIBUTING.md "8. UI, menus and progress".
+ * See also: store/local_scores.ts, store/remote_scores.ts, main.ts (menu, game over); CONTRIBUTING.md "8. UI, menus and progress".
  */
-import { addLocalScore, localQualifies, save, setName } from "../core/save";
-import { NAME_MAX, scoreboard, type ScoreRow } from "../db/scores";
+import { addLocalScore, localQualifies, save, setName } from "../store/local_scores";
+import { NAME_MAX, scoreboard, type ScoreRow } from "../store/remote_scores";
 import { closeSheet, esc, sheetOpen, showSheet } from "./menu";
 
 /** The game's schema on the shared games Supabase project (db/high_scores.sql). */

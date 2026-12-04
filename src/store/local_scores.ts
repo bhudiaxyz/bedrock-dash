@@ -15,7 +15,7 @@
  *   - record(score, n): raises best and reached; writes only when something changed.
  *   - setName(name): the name last signed on a high-score table.
  *   - localQualifies(score) / addLocalScore(name, score, level): the local High scores table
- *     (top LOCAL_MAX classic runs; the online Hall of Fame is db/scores.ts).
+ *     (top LOCAL_MAX classic runs; the online Hall of Fame is store/remote_scores.ts).
  *   - markHelpSeen(): first-run How to play is shown once.
  *
  * Highlights
@@ -24,8 +24,8 @@
  *
  * See also: main.ts (menu, game over), ui/scores.ts (the score tables); CONTRIBUTING.md "8. UI, menus and progress".
  */
-import type { ScoreRow } from "../db/scores";
-import type { CaveResult, Skill } from "./game";
+import type { ScoreRow } from "./remote_scores";
+import type { CaveResult, Skill } from "../core/game";
 
 const KEY = "bd-save";
 
