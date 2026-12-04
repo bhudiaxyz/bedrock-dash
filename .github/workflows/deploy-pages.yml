@@ -39,7 +39,7 @@ jobs:
 
             - name: Build
               run: npm run build
-              # Online high scores (src/store/remote_scores.ts) when both github-pages environment secrets are set
+              # Online high scores (src/db/scores.ts) when both github-pages environment secrets are set
               # (Settings → Environments → github-pages → Environment secrets); without them the game builds
               # offline. Vite bakes them into the JavaScript at build time, so the anon key ends up public by
               # design: db/high_scores.sql limits it to reading and adding scores. Never put the service_role
