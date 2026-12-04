@@ -13,8 +13,8 @@
  *     render/tier.ts voxelSub) before anything is meshed: models are built once and cached.
  *   - voxelFaces(boxes): fills a grid from macro boxes (later boxes paint over earlier ones) at SUB
  *     resolution and returns only air-facing faces, split into lit and glowing sets. Each macro
- *     voxel its own shade, each micro voxel a finer jitter; from SUB 2 some relief (NOTCH hewn
- *     edges from SUB 3, BUMP grain). Glowing voxels keep their exact shape. Pure, no DOM.
+ *     voxel its own shade, each micro voxel a finer jitter; from SUB 2 some relief (BUMP grain).
+ *     Glowing voxels keep their exact shape. Pure, no DOM.
  *   - voxelGeometry(boxes, centre): the lit faces as one BufferGeometry (boulders, props, emblem).
  *   - part(boxes, offset, at, material): a rigged part, a joint with up to two meshes (lit, glow);
  *     micro(boxes, offset): half-size detail on a part, in its frame doubled.
@@ -69,13 +69,10 @@ export function setVoxelDetail(sub: number) {
     SUB = Math.max(1, Math.round(sub));
 }
 /**
- * Surface relief (from SUB 2 up): NOTCH, the share of micro voxels on an outside edge knocked off
- * (edges read as hewn, not machine-cut; only edges of something at least a block thick, so thin
- * legs and antennae stay whole; from SUB 3); BUMP, the share of upward faces with one micro voxel
- * standing proud (grain, grit). Glowing voxels (eyes, lenses, lanterns) keep their exact shape.
+ * Surface relief (from SUB 2 up): BUMP, the share of upward faces with one micro voxel standing
+ * proud (grain, grit). Glowing voxels (eyes, lenses, lanterns) keep their exact shape.
  */
-const NOTCH = 0.22,
-    BUMP = 0.05;
+const BUMP = 0.05;
 
 /** Grid key: a number, not a string (lookups dominate meshing). */
 const key = (x: number, y: number, z: number) => ((x + 512) * 1024 + (y + 512)) * 1024 + (z + 512);
@@ -93,28 +90,11 @@ export function voxelFaces(boxes: Box[]): { solid: FaceSet; glow: FaceSet } {
                 for (let z = z0; z < z0 + bd * SUB; z++) grid.set(key(x, y, z), { x, y, z, c, g });
     }
     if (SUB >= 2) {
-        const has = (x: number, y: number, z: number) => grid.has(key(x, y, z));
-        const notch: number[] = [];
         const bumps: Cell[] = [];
-        for (const v of grid.values()) {
-            if (v.g > 0) continue;
-            const { x, y, z } = v;
-            const ex = !has(x + 1, y, z) || !has(x - 1, y, z),
-                ey = !has(x, y + 1, z) || !has(x, y - 1, z),
-                ez = !has(x, y, z + 1) || !has(x, y, z - 1);
-            const solid =
-                +has(x + 1, y, z) +
-                +has(x - 1, y, z) +
-                +has(x, y + 1, z) +
-                +has(x, y - 1, z) +
-                +has(x, y, z + 1) +
-                +has(x, y, z - 1);
-            if (SUB >= 3 && +ex + +ey + +ez >= 2 && solid >= 3 && hash(x * 3 + 1, y * 5 + 2, z * 7 + 3) < NOTCH)
-                notch.push(key(x, y, z));
-            else if (!has(x, y + 1, z) && hash(x * 5 + 4, y * 3 + 1, z * 11 + 2) < BUMP) bumps.push({ ...v, y: y + 1 });
-        }
-        for (const k of notch) grid.delete(k);
-        for (const b of bumps) if (grid.has(key(b.x, b.y - 1, b.z))) grid.set(key(b.x, b.y, b.z), b);
+        for (const v of grid.values())
+            if (v.g === 0 && !grid.has(key(v.x, v.y + 1, v.z)) && hash(v.x * 5 + 4, v.y * 3 + 1, v.z * 11 + 2) < BUMP)
+                bumps.push({ ...v, y: v.y + 1 });
+        for (const b of bumps) grid.set(key(b.x, b.y, b.z), b);
     }
     const solid: FaceSet = { pos: [], nrm: [], col: [] };
     const glow: FaceSet = { pos: [], nrm: [], col: [] };

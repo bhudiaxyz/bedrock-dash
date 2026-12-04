@@ -20,7 +20,7 @@
  *      and an exact replay of a solver run; Easy's rewind; gem rush and single-cave mode.
  *   3b. The touch joypad (player/joy.ts): throw and angle hysteresis, flick steps, walking from
  *      the second tick, instant turns, the lifting thumb ignored; Game.hurry starts a standing digger at once.
- *   4. Voxel characters: the face builder emits only air-facing faces (and at SUB 3 keeps glow
+ *   4. Voxel characters: the face builder emits only air-facing faces (and at SUB 2 keeps glow
  *      exact, with deterministic relief); the creature roster has
  *      unique ids, every species builds, none appears early, and each is met soon after its debut.
  *   5. GPU tiers on real devices' renderer strings, and the governor.
@@ -472,13 +472,14 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     assert.equal(two.solid.pos.length / 18, 5, "shared face hidden, painted voxel replaced");
     assert.equal(two.glow.pos.length / 18, 5, "glow voxel has its own faces");
     assert.equal(voxelFaces([[0, 0, 0, 3, 3, 3, 0xffffff]]).solid.pos.length / 18, 54, "3³ cube: surface only");
-    // Micro voxels (SUB 3): a glowing voxel keeps its exact shape (9 micro faces a side); relief
-    // only ever touches solid voxels, and is the same every time (models are cached and compared).
-    setVoxelDetail(3);
-    assert.equal(voxelFaces([[0, 0, 0, 1, 1, 1, 0xffffff, 2]]).glow.pos.length / 18, 54, "glow is never notched");
+    // Micro voxels (SUB 2, the most any tier uses): a glowing voxel keeps its exact shape (4 micro
+    // faces a side); relief only ever touches solid voxels, and is the same every time (models are
+    // cached and compared).
+    setVoxelDetail(2);
+    assert.equal(voxelFaces([[0, 0, 0, 1, 1, 1, 0xffffff, 2]]).glow.pos.length / 18, 24, "glow gets no relief");
     const rough = voxelFaces([[0, 0, 0, 4, 4, 4, 0xffffff]]).solid.pos.length;
     assert.equal(voxelFaces([[0, 0, 0, 4, 4, 4, 0xffffff]]).solid.pos.length, rough, "relief is deterministic");
-    assert.notEqual(rough, 6 * 144 * 18, "and it does roughen a block's edges");
+    assert.notEqual(rough, 6 * 64 * 18, "and it does grain a block's top");
     setVoxelDetail(1);
 }
 
@@ -532,7 +533,10 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
         [tier("", false, 4), "low"], // renderer hidden (privacy settings), few cores
     ];
     for (const t of Object.values(TIER_SETTINGS))
-        assert.ok(t.voxelSub >= 1 && t.voxelSub <= 2, "micro-voxel detail stays at 1-2 (finer is invisible at play distance)");
+        assert.ok(
+            t.voxelSub >= 1 && t.voxelSub <= 2,
+            "micro-voxel detail stays at 1-2 (finer is invisible at play distance)"
+        );
     cases.forEach(([got, want], i) => assert.equal(got, want, `tier case ${i}`));
     let steps = 0;
     const gov = new Governor(() => ++steps < 3);

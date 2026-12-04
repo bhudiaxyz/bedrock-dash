@@ -22,7 +22,7 @@
  *   - Every read and write is try / caught (private mode, quota): progress is nice to have,
  *     never a reason to crash.
  *
- * See also: main.ts (menu, game over); CONTRIBUTING.md "8. UI, menus and progress".
+ * See also: main.ts (menu, game over), ui/scores.ts (the score tables); CONTRIBUTING.md "8. UI, menus and progress".
  */
 import type { ScoreRow } from "../db/scores";
 import type { CaveResult, Skill } from "./game";

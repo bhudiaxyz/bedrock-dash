@@ -16,7 +16,8 @@ Instructions for coding agents working in this repository. Explicit user instruc
 - Caves come from `world/levels.ts` `caveFor(n)`: six authored ASCII caves, then generated ones (`world/caves.ts`), each proven finishable by the solver bot (`world/solver.ts`). The same number must always give the same cave. `npm run check` asserts every cave 1-200 is solved, so a rule or generator change that breaks the bot shows up there. Labs for checks use `parseCave` ASCII.
 - The rules must stay deterministic (same cave, seed and inputs give the same run): replays, Easy's rewind and the attract mode depend on it. Gameplay randomness goes through `Game.rand`, never `Math.random`. Bump `REPLAY_VERSION` (`core/save.ts`) when the rules or generator change.
 - Keep the menu and Cave select cheap: they use `caveName(n)` and `isIntermission(n)`, never `caveFor`, which generates and solves.
-- Shared voxel code lives in `render/voxel.ts` (mesher, `SUB` detail, caches). Build voxel shapes with it and cache fixed geometry with `cached()` (marked `userData.keep`: never dispose it per cave).
+- Shared voxel code lives in `render/voxel.ts` (mesher, `SUB` detail, `microGeometry` half-size detail, `atDetail`, caches). Build voxel shapes with it and cache fixed geometry with `cached()` (marked `userData.keep`: never dispose it per cave).
+- Keep imports acyclic: `core/game.ts` gets caves through its `caves` option (main.ts passes `caveFor`), never by importing `world/levels.ts`. Colours used in more than one file belong in `core/palette.ts` `COLORS`.
 - Rendering quality is tiered (`render/tier.ts`); test with `?tier=high|mobile-high|mid|low`. The touch layout comes from `pointer: coarse` CSS in `src/styles.css`.
 - Keep the `bd-save` localStorage format backward-compatible (`core/save.ts`).
 - All caves, names, characters, art, sound and music are original. Don't copy layouts, names or assets from existing games.

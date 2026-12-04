@@ -108,6 +108,8 @@ const STONE_VARIANTS = 3,
     STONE_DEPTH = 2;
 /** Glow-worms on the back wall (seen only where tunnels open onto it). */
 const GLOW_WORMS = 40;
+/** Cells beyond the camera's view at which creatures are still posed (it moves between frames). */
+const SEE_MARGIN = 2;
 /** The share of the tier's particle budget the cave's ambient motes may hold. */
 const MOTE_SHARE = 1 / 8;
 /** The open exit's frame: 16 voxels round the cell's edge, in order round it (for the chase). */
@@ -343,6 +345,9 @@ export class View {
 
     async warmup(g: Game) {
         this.sync(g, 0);
+        // The cave build (textures, meshes) and the shader compile are each long: a frame between
+        // them lets the splash paint and input run.
+        await new Promise((r) => requestAnimationFrame(r));
         this.effects.burst(g.w / 2, g.h / 2, new THREE.Color(0, 0, 0), 1, 0);
         await this.renderer.compileAsync(this.scene, this.camera);
         this.composer.render();
@@ -449,6 +454,12 @@ export class View {
         const emit = (this.trailT += dt) > TRAIL_EVERY;
         const pushing = g.act === "push" && g.alive;
         const strained = pushing ? g.pr * w + g.pc + g.face : -1;
+        // What the camera sees (last frame's view, plus a margin): creatures outside it aren't
+        // posed, the costliest per-frame CPU work on phones.
+        const seeH = this.camera.position.z * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) + SEE_MARGIN,
+            seeW = (seeH - SEE_MARGIN) * this.camera.aspect + SEE_MARGIN,
+            camX = this.camera.position.x,
+            camY = this.camera.position.y;
         for (let i = 0; i < cells.length; i++) {
             const tile = cells[i];
             const c = i % w,
@@ -616,6 +627,8 @@ export class View {
                 case T.GEMBUG: {
                     const kind: CreatureKind = tile === T.HUNTER ? "hunter" : "gembug";
                     const p = this.creature(kind, used[kind]++);
+                    p.group.visible = Math.abs(x - camX) < seeW && Math.abs(y - camY) < seeH;
+                    if (!p.group.visible) break;
                     // Alarm: the digger close by, or a rock coming down on it: it flinches and flaps faster.
                     const above = cells[i - w];
                     const alarm =
@@ -695,7 +708,7 @@ export class View {
             }
         }
         for (const kind of ["hunter", "gembug"] as const)
-            this.pools[kind].forEach((p, k) => (p.group.visible = k < used[kind]));
+            this.pools[kind].forEach((p, k) => k >= used[kind] && (p.group.visible = false));
         this.digger.group.visible = digger;
         // The lantern: warm, with a candle flicker (steady under reduced motion).
         const flicker = REDUCED_MOTION ? 1 : 0.9 + 0.06 * Math.sin(t * 17) + 0.04 * Math.sin(t * 41);

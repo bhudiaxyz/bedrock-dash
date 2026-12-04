@@ -8,18 +8,18 @@
  *
  * Operations
  *   - startup(): the boot sequence behind the splash, one STEPS stage at a time: detect the tier
- *     (or explain a missing WebGL2), set its micro-voxel detail and mesh the shared boulders,
- *     bring the voxel emblem to life (render/emblem.ts), build the
- *     View, build the attract cave, pre-compile the shaders (view.warmup), wait for fonts
- *     (capped at 1.5 s), then show the main menu. step() lights the splash's gem pips, names the
- *     stage, and yields two frames so it paints.
+ *     (or explain a missing WebGL2, or a View that can't start), set its micro-voxel detail and
+ *     mesh the shared boulders, bring the voxel emblem to life (render/emblem.ts), build the
+ *     View, build the attract cave, pre-compile the shaders (view.warmup), then show the main
+ *     menu once the fonts (loading alongside, capped at FONT_WAIT_MS) are in. step() lights the
+ *     splash's gem pips, names the stage, and yields two frames so it paints; long pieces are
+ *     split by a frame more.
  *   - showMenu(): Play shared cave (for a #cave= link), Continue, New game, Daily cave, Gem rush,
  *     Cave select (stars, bests, and ▶ to watch a cave's best run), Cave editor, High scores,
  *     Hall of fame, Difficulty, How to play, Sound.
- *   - highScores() / hallOfFame() / offerScore(g): two top-ten tables of classic runs: High scores
- *     on this device (core/save.ts) and the online Hall of Fame (db/scores.ts, schema bedrock_dash;
- *     a note when the build has no Supabase settings). A classic game over that makes either asks
- *     for a name once and signs each it qualifies for.
+ *   - High scores / Hall of fame (ui/scores.ts): menu sheets, and at a classic game over
+ *     offerScore(), which signs whichever of the two tables the score makes.
+ *   - Attract runs are solved once each; the next one in idle time (whenIdle).
  *   - Runs (`Run`): classic (cave after cave), daily (today's cave), rush (gem rush), custom (an
  *     editor or shared cave) and replay (a recorded best run, fed tick by tick).
  *   - onEvent(g, e, c, r, strength): effects for any game (attract included); for the live run
@@ -120,6 +120,9 @@ const SETTLE = 0.6,
 const STILL = matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** Longest an attract replay runs before the next cave (seconds of game time). */
 const ATTRACT_MAX = 45;
+/** Longest the boot waits for the web fonts, and for an idle moment before background work (ms). */
+const FONT_WAIT_MS = 1500,
+    IDLE_WAIT_MS = 2000;
 const SKILL_ORDER: Skill[] = ["easy", "normal", "hard"];
 const SKILL_NAME: Record<Skill, string> = { easy: "Easy", normal: "Normal", hard: "Hard" };
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(3 - n);
@@ -188,8 +191,16 @@ async function step(i: number) {
     const lit = Math.round((i / STEPS.length) * 10);
     document.querySelectorAll(".ls-pips i").forEach((p, k) => p.classList.toggle("on", k < lit));
     $(".ls-tip").textContent = i < STEPS.length ? `${STEPS[i]}…` : "Ready";
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    // Two frames: the first paints the new stage, the second starts after it, so the work that
+    // follows never delays the paint.
+    await nextFrame();
+    await nextFrame();
 }
+
+const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+/** Work for when the browser is idle (Safari before 18 has no requestIdleCallback: a timeout). */
+const whenIdle = (fn: () => void) =>
+    "requestIdleCallback" in window ? requestIdleCallback(fn, { timeout: IDLE_WAIT_MS }) : setTimeout(fn, IDLE_WAIT_MS);
 
 function bootError(sub: string, tip: string) {
     $(".ls-sub").textContent = sub;
@@ -198,6 +209,8 @@ function bootError(sub: string, tip: string) {
 }
 
 async function startup() {
+    // Fonts load alongside the boot stages; the menu waits for them only at the end (capped).
+    const fonts = Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, FONT_WAIT_MS))]);
     await step(0);
     const tier = detectTier();
     if (tier === "none")
@@ -212,9 +225,16 @@ async function startup() {
     await step(1);
     // The shared, cached meshes (boulders) at this tier's detail, before anything uses them.
     boulderGeometries();
+    await nextFrame();
     voxelEmblem($(".ls-emblem"));
     await step(2);
-    view = new View($("#app"), settings);
+    try {
+        view = new View($("#app"), settings);
+    } catch (err) {
+        // The probe's context worked but the game's didn't (GPU memory, a blocklisted driver).
+        console.error(err);
+        return bootError("Bedrock Dash couldn't start the 3D view on this device.", "Close other tabs and reload.");
+    }
     governor = new Governor(() => view.degrade());
     view.onContextLost = () => {
         if (game && !paused && game.phase !== "over") showPause("pause");
@@ -224,23 +244,30 @@ async function startup() {
     await step(4);
     await view.warmup(attract);
     await step(5);
-    await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
+    await fonts;
     await step(STEPS.length);
     showMenu();
     wake();
 }
 
-/** The next attract cave, playing the solver's own run of it (silently: effects only). */
+/** The solver's run of attract cave n, worked out once (the attract cycles round them). */
+function attractRun(n: number) {
+    let t = attractRuns.get(n);
+    if (!t) attractRuns.set(n, (t = solve(caveFor(n)).trace));
+    return t;
+}
+
+/**
+ * The next attract cave, playing the solver's own run of it (silently: effects only). The one
+ * after is generated and solved while the browser is idle, so switching never hitches the menu.
+ */
 function nextAttract() {
     const n = ATTRACT[attractK++ % ATTRACT.length];
-    const cv = caveFor(n);
-    // The solver's run of each attract cave, worked out once (the attract cycles round them).
-    let t = attractRuns.get(n);
-    if (!t) attractRuns.set(n, (t = solve(cv).trace));
-    attractTrace = t;
+    attractTrace = attractRun(n);
     attractTick = 0;
-    attract = new Game(n, { cave: cv, mode: "single" });
+    attract = new Game(n, { cave: caveFor(n), mode: "single" });
     attract.onEvent = (e, c, r, s) => onEvent(attract, e, c, r, s);
+    whenIdle(() => attractRun(ATTRACT[attractK % ATTRACT.length]));
 }
 
 function showMenu() {
