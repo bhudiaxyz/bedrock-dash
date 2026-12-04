@@ -47,6 +47,7 @@ import {
     type Input,
 } from "../src/core/game";
 import { decode, pack, unpack } from "../src/core/replay";
+import { addLocalScore, LOCAL_MAX, localQualifies, save } from "../src/core/save";
 import { joyDirection, JoyPad } from "../src/player/joy";
 import { difficulty, isIntermission, MAX_DIFFICULTY_AT, MECHANICS, type Difficulty } from "../src/core/difficulty";
 import { CREATURES, creatureFor } from "../src/render/characters";
@@ -522,6 +523,29 @@ function lab(rows: string[], o: Parameters<typeof parseCave>[1] = {}) {
     assert.equal(steps, 0, "smooth or 30 fps-capped frames never degrade");
     for (let i = 0; i < 200; i++) gov.frame(50);
     assert.equal(steps, 3, "slow frames step down, then stop when nothing is left");
+}
+
+// 6. The local High scores table: best first, ties to the earlier run, the top LOCAL_MAX kept.
+{
+    save.scores = [];
+    assert.ok(!localQualifies(0), "a zero score never makes the table");
+    for (let i = 0; i < LOCAL_MAX + 2; i++) addLocalScore(`p${i}`, (i % 5) * 100 + 100, "Cave 1", `2026-01-${10 + i}`);
+    assert.equal(save.scores.length, LOCAL_MAX, "the table keeps the top ten");
+    const sc = save.scores.map((r) => r.score);
+    assert.deepEqual(
+        sc,
+        [...sc].sort((a, b) => b - a),
+        "best first"
+    );
+    assert.equal(save.scores[0].username, "p4", "a tie goes to whoever got there first");
+    assert.ok(!localQualifies(sc[sc.length - 1]), "equalling the lowest score doesn't knock it off");
+    assert.equal(addLocalScore("x", 50, "Cave 1"), undefined, "too low a score isn't added");
+    assert.equal(
+        addLocalScore("top", 9999, "Cave 9")?.username,
+        "top",
+        "a new best goes in (and is returned to highlight)"
+    );
+    assert.equal(save.scores[0].username, "top");
 }
 
 console.log("check: all passed");

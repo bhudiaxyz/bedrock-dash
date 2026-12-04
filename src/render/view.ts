@@ -41,7 +41,7 @@
  *   - Later tiles: doors, slime, conveyors (scrolling), growing walls, bombs (swelling as they
  *     burn), spinning keys, cracked brick after blasts, and the flood's water line.
  *   - Readability: a red "!" over the digger while a rock falls onto it (doomed); creatures
- *     flinch near the digger or a falling rock; glow-worms and the exit's light shafts.
+ *     flinch near the digger or a falling rock; glow-worms; the open exit's chasing voxel frame and the motes drawn into it.
  *   - screenOf(c, r): a cell's screen position (main.ts flies collected gems to the HUD from it).
  *
  * See also: core/game.ts, core/palette.ts, render/paint.ts, render/models.ts; CONTRIBUTING.md "7. Rendering".
@@ -70,7 +70,7 @@ import {
     keyGeometry,
 } from "./models";
 import { creatureModel, diggerModel, type Character, type CreatureKind, type Mode } from "./characters";
-import { cached, SUB, voxelGeometry, type Box } from "./voxel";
+import { cached, SUB, VOX, voxelGeometry, type Box } from "./voxel";
 
 const DEPTH = 1;
 const FOV = 32;
@@ -108,6 +108,20 @@ const STONE_VARIANTS = 3,
     STONE_DEPTH = 2;
 /** Glow-worms on the back wall (seen only where tunnels open onto it). */
 const GLOW_WORMS = 40;
+/** The open exit's frame: 16 voxels round the cell's edge, in order round it (for the chase). */
+const FRAME = Array.from({ length: 16 }, (_, k) => {
+    const side = Math.floor(k / 4),
+        s = -0.5 + (k % 4) * 0.25;
+    return [
+        [s, 0.5],
+        [0.5, -s],
+        [-s, -0.5],
+        [-0.5, s],
+    ][side];
+});
+/** Motes drawn into the open exit per second. */
+const PORTAL_RATE = 18;
+const PORTAL_COLOR = hdr(COLORS.exit, 1.8);
 /** Creatures within this many cells of the digger, or with a rock falling on them, flinch. */
 const ALARM_CELLS = 2;
 /** Seconds between creature trail motes. */
@@ -196,7 +210,9 @@ export class View {
     private water!: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
     private worms!: THREE.InstancedMesh;
     private wormMat!: THREE.MeshBasicMaterial;
-    private shafts!: THREE.Group;
+    private exitFrame!: THREE.InstancedMesh;
+    /** Motes owed to the open exit (PORTAL_RATE a second). */
+    private portalOwed = 0;
     private warn!: THREE.Mesh;
     /** A rock is falling, or about to fall, onto the digger (main.ts beeps; a "!" shows). */
     doomed = false;
@@ -708,11 +724,20 @@ export class View {
             this.water.position.set(g.w / 2, top / 2, 0.15);
         }
         this.wormMat.color.setScalar(1.2 + 0.6 * Math.sin(t * 1.3));
-        // Light shafts rise from the open exit, turning slowly.
-        this.shafts.visible = g.exitOpen;
+        // The open exit: its voxel frame chases round the doorway, and motes drift into it.
+        this.exitFrame.visible = g.exitOpen;
         if (g.exitOpen) {
-            this.shafts.rotation.y = t * 0.4;
-            this.shafts.scale.set(1, 1 + 0.08 * Math.sin(t * 3), 1);
+            for (let k = 0; k < FRAME.length; k++) {
+                const chase = (((k / FRAME.length - t * 0.8) % 1) + 1) % 1;
+                const lit = REDUCED_MOTION ? 0.4 : Math.pow(1 - chase, 3);
+                this.exitFrame.setColorAt(k, this.col.setHex(COLORS.exit).multiplyScalar(0.5 + 2.5 * lit));
+            }
+            this.exitFrame.instanceColor!.needsUpdate = true;
+            const ex = this.wx(g.cave.exit.c),
+                ey = this.wy(g.cave.exit.r);
+            if (!REDUCED_MOTION)
+                for (this.portalOwed += dt * PORTAL_RATE; this.portalOwed >= 1; this.portalOwed--)
+                    this.effects.portal(ex, ey, PORTAL_COLOR);
         }
 
         // Inbox flashes until it hatches; the exit flashes once open.
@@ -1025,27 +1050,20 @@ export class View {
             this.worms.setColorAt(k, this.col.setHex(th.mote).multiplyScalar(0.7 + wr() * 0.6));
         }
         this.worms.count = GLOW_WORMS;
-        // Light shafts: three crossed additive planes, bright at the exit and fading upward.
-        this.shafts = new THREE.Group();
-        const beam = new THREE.MeshBasicMaterial({
-            map: shaftTexture(),
-            color: hdr(COLORS.exit, 0.9),
-            transparent: true,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-            toneMapped: false,
+        // The open exit's frame: glowing voxels round the doorway's edge (lit in a chasing marquee
+        // in sync), kept to the exit's own cell so no light spills over the earth around it.
+        this.exitFrame = new THREE.InstancedMesh(
+            cached("exitFrame", () => new THREE.BoxGeometry(VOX * 1.2, VOX * 1.2, VOX * 1.2)),
+            new THREE.MeshBasicMaterial({ toneMapped: false }),
+            FRAME.length
+        );
+        FRAME.forEach(([x, y], k) => {
+            this.m4.makeTranslation(this.wx(cv.exit.c) + x, this.wy(cv.exit.r) + y, 0.56);
+            this.exitFrame.setMatrixAt(k, this.m4);
+            this.exitFrame.setColorAt(k, this.col.setScalar(0));
         });
-        for (let k = 0; k < 3; k++) {
-            const m = new THREE.Mesh(
-                cached("shaft", () => new THREE.PlaneGeometry(0.9, 4).translate(0, 2, 0)),
-                beam
-            );
-            m.rotation.y = (k * Math.PI) / 3;
-            this.shafts.add(m);
-        }
-        this.shafts.position.set(this.wx(cv.exit.c), this.wy(cv.exit.r) - 0.4, 0);
-        this.level.add(this.shafts);
+        this.exitFrame.frustumCulled = false;
+        this.level.add(this.exitFrame);
         // The falling-rock warning: a red voxel "!" over the digger's head.
         this.warn = new THREE.Mesh(
             cached(`warn ${SUB}`, () =>
@@ -1188,20 +1206,6 @@ function rivetGeometry() {
         [12, 12, 0, 2, 2, 1, 0xffffff],
     ];
     return voxelGeometry(boxes, [8, 8, 0]).scale(0.5, 0.5, 0.5).translate(0, 0, 0.5);
-}
-
-/** A vertical fade for the exit's light shafts: bright at the foot, gone at the top. */
-function shaftTexture() {
-    const c = document.createElement("canvas");
-    c.width = 4;
-    c.height = 64;
-    const g = c.getContext("2d")!;
-    const grad = g.createLinearGradient(0, 64, 0, 0);
-    grad.addColorStop(0, "rgba(255,255,255,0.55)");
-    grad.addColorStop(1, "rgba(255,255,255,0)");
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 4, 64);
-    return new THREE.CanvasTexture(c);
 }
 
 function hash(x: number, y: number) {

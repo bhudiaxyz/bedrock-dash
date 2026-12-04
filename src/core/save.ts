@@ -6,13 +6,16 @@
  *   score), Cave select, and show the best score.
  *
  * Operations
- *   - save: the loaded state { best, reached, seenHelp, skill, caves, daily, rushBest, name }, merged over defaults so
- *     new fields never break an old save. caves holds each cleared cave's best points and stars.
+ *   - save: the loaded state { best, reached, seenHelp, skill, caves, daily, rushBest, name,
+ *     scores }, merged over defaults so new fields never break an old save. caves holds each
+ *     cleared cave's best points and stars; scores is this device's High scores table.
  *   - recordCave(n, result) / setSkill(skill): per-cave bests; the difficulty setting.
  *   - recordDaily(day, score) / recordRush(gems): the daily cave's best today; the gem rush record.
  *   - saveReplay(n, replay) / loadReplay(n): each cave's best run, under "bd-replays" with a version.
  *   - record(score, n): raises best and reached; writes only when something changed.
- *   - setName(name): the name last signed on the online high-score board (db/scores.ts).
+ *   - setName(name): the name last signed on a high-score table.
+ *   - localQualifies(score) / addLocalScore(name, score, level): the local High scores table
+ *     (top LOCAL_MAX classic runs; the online Hall of Fame is db/scores.ts).
  *   - markHelpSeen(): first-run How to play is shown once.
  *
  * Highlights
@@ -21,6 +24,7 @@
  *
  * See also: main.ts (menu, game over); CONTRIBUTING.md "8. UI, menus and progress".
  */
+import type { ScoreRow } from "../db/scores";
 import type { CaveResult, Skill } from "./game";
 
 const KEY = "bd-save";
@@ -36,9 +40,14 @@ export interface Save {
     /** Today's daily cave (UTC day number) and its best score; the gem rush record. */
     daily: { day: number; best: number };
     rushBest: number;
-    /** The name last signed on the online high-score board. */
+    /** The name last signed on a high-score table. */
     name: string;
+    /** This device's high scores (classic runs), best first: the same rows as the Hall of Fame's. */
+    scores: ScoreRow[];
 }
+
+/** How many runs the local High scores table keeps. */
+export const LOCAL_MAX = 10;
 
 /** A recorded run of one cave (core/replay.ts). */
 export interface Replay {
@@ -66,6 +75,7 @@ function load(): Save {
         daily: { day: 0, best: 0 },
         rushBest: 0,
         name: "",
+        scores: [],
     };
     try {
         return { ...base, ...JSON.parse(localStorage.getItem(KEY) || "{}") };
@@ -141,6 +151,25 @@ export function setSkill(skill: Skill) {
 export function setName(name: string) {
     save.name = name;
     write();
+}
+
+/** Whether a score makes this device's High scores table. */
+export const localQualifies = (score: number) =>
+    score > 0 && (save.scores.length < LOCAL_MAX || score > save.scores[save.scores.length - 1].score);
+
+/**
+ * Adds a run to the local table: best first, ties to whoever got there first (like the Hall of
+ * Fame), the top LOCAL_MAX kept. Returns the row (the table highlights it), or undefined if it
+ * didn't make it.
+ */
+export function addLocalScore(username: string, score: number, level: string, at = new Date().toISOString()) {
+    if (!localQualifies(score)) return undefined;
+    const row: ScoreRow = { username, score, level_reached: level, played_at: at };
+    save.scores = [...save.scores, row]
+        .sort((a, b) => b.score - a.score || a.played_at.localeCompare(b.played_at))
+        .slice(0, LOCAL_MAX);
+    write();
+    return row;
 }
 
 export function markHelpSeen() {

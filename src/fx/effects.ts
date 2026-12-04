@@ -22,7 +22,8 @@
  *   - Soft particles (fx/particles.ts), two layers, spawned in front of the blocks' faces (z > 0.5,
  *     else the walls hide them): glow (additive) and smoke (alpha). Presets:
  *     dust (a puff: digging, pushing), dustRing (a rock landing, scaled by the drop), explosion
- *     (fireball, rolling smoke and sparks), sparks (also a burning fuse), sparkle (a gem).
+ *     (fireball, rolling smoke and sparks), sparks (also a burning fuse), sparkle (a gem),
+ *     portal (motes drawn into the open exit).
  *     setScale(px) keeps their sizes in world units.
  *   - clear(): drops every spark, halo, chunk and particle (a new cave, a restart, a rewind).
  *
@@ -361,6 +362,24 @@ export class Effects {
                 drag: 0.5,
             });
         }
+    }
+
+    /** One mote drawn into an open exit: it starts on a ring round the cell and drifts into the doorway. */
+    portal(x: number, y: number, color: THREE.Color) {
+        const a = Math.random() * Math.PI * 2,
+            r = rand(0.8, 1.15),
+            life = rand(0.6, 0.9);
+        this.glow.emit({
+            x: x + Math.cos(a) * r,
+            y: y + Math.sin(a) * r,
+            z: 0.9,
+            vx: (-Math.cos(a) * r) / life,
+            vy: (-Math.sin(a) * r) / life,
+            life,
+            size0: rand(0.1, 0.16),
+            size1: 0.03,
+            color0: color,
+        });
     }
 
     /** Twinkling star-points that hang and fade (a gem collected). */
