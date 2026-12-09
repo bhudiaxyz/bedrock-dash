@@ -670,9 +670,7 @@ export class View {
                     const s = 0.35 + Math.sin(Math.min(1, k) * Math.PI) * 0.6;
                     this.e.set(t * 3 + h * 6, t * 4 + h, 0);
                     this.m4.compose(this.v3.set(x, y, 0.1), this.q.setFromEuler(this.e), this.s3.setScalar(s));
-                    this.col
-                        .setHex(tile === T.BOOM_GEM ? BOOM_GEM : BOOM)
-                        .multiplyScalar(3 * (1 - k * 0.6));
+                    this.col.setHex(tile === T.BOOM_GEM ? BOOM_GEM : BOOM).multiplyScalar(3 * (1 - k * 0.6));
                     put(this.booms, this.m4, this.col);
                     break;
                 }

@@ -31,13 +31,7 @@
 import * as THREE from "three";
 import { MAGIC } from "../core/colors";
 import { rng } from "../core/random";
-import {
-    DIRT_STYLES,
-    type BrickStyle,
-    type DirtStyle,
-    type SteelStyle,
-    type Theme,
-} from "../core/palette";
+import { DIRT_STYLES, type BrickStyle, type DirtStyle, type SteelStyle, type Theme } from "../core/palette";
 
 export type Ctx = CanvasRenderingContext2D;
 
