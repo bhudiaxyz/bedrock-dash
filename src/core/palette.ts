@@ -8,7 +8,7 @@
  * Operations
  *   - PALETTES / themeFor(n): twelve hand-picked looks, drawn from the 8-bit home-computer
  *     palette (ochre and brown, purple, olive, slate blue, …), each with its own dirt pattern
- *     (one of ten DIRT_STYLES), brick bond (BRICK_STYLES), steel plate (STEEL_STYLES), back wall
+ *     (one of ten DIRT_STYLES), wall stone (BRICK_STYLES), steel plate (STEEL_STYLES), back wall
  *     and gem. Cave n takes PALETTES[n % 12], and from the second lap on a seeded hue and
  *     lightness shift and freshly picked styles, so no two caves are quite alike. Depth tells:
  *     each band darkens and enriches the earth, and the deepest bands mostly glow (glowworm
@@ -36,8 +36,9 @@ export const DIRT_STYLES: DirtStyle[] = [
     "shale",
     "cracked",
 ];
-export type BrickStyle = "running" | "ashlar" | "cobbles";
-export const BRICK_STYLES: BrickStyle[] = ["running", "ashlar", "cobbles"];
+/** The wall's natural stone (render/paint.ts STONE). */
+export type BrickStyle = "granite" | "marble" | "basalt" | "strata";
+export const BRICK_STYLES: BrickStyle[] = ["granite", "marble", "basalt", "strata"];
 export type SteelStyle = "riveted" | "tread" | "banded";
 export const STEEL_STYLES: SteelStyle[] = ["riveted", "tread", "banded"];
 export type BackStyle = "plain" | "strata" | "cave" | "stars" | "roots" | "veins";

@@ -382,7 +382,8 @@ kbd {
     position: fixed;
     inset: 0;
     display: grid;
-    place-items: center;
+    /* safe: a splash taller than the screen scrolls from its top instead of losing it off-screen. */
+    place-items: safe center;
     overflow-y: auto;
     transition: background 0.9s ease;
 }
@@ -524,9 +525,9 @@ body.playing #boot {
 #boot.ready .ls-tip {
     display: none;
 }
-/* The main menu: a compact, centred grid of identical tiles (label over its hint; the same size
- * on every screen), so the live attract cave behind it stays in view. Two columns, or one on
- * phones in portrait; where it would fill too much of the screen it scrolls in a short window. */
+/* The main menu: a compact, centred grid of identical tiles (label over its hint), so the live
+ * attract cave behind it stays in view. Two columns everywhere (narrower tiles on phones in
+ * portrait, so the whole menu shows); on short landscape screens it scrolls in a short window. */
 .ls-menu {
     --mb-w: 200px;
     --mb-h: 42px;
@@ -563,7 +564,7 @@ body.playing #boot {
 }
 /* The scrolling window: --rows tiles tall (a half tile showing there's more), with a fade at the
  * edge; the extra bottom padding lets the last tile scroll clear of the fade. */
-@media (orientation: portrait) and (max-width: 600px), (max-height: 560px) {
+@media (max-height: 560px) {
     .ls-menu {
         max-height: calc(var(--mb-h) * var(--rows) + var(--mb-gap) * (var(--rows) - 0.5));
         overflow-y: auto;
@@ -577,11 +578,43 @@ body.playing #boot {
         scroll-snap-align: start;
     }
 }
-/* Phones in portrait: one column, about 4½ tiles showing. */
+/* Phones in portrait: two columns of narrower, shorter tiles, the whole menu in view; on shorter
+ * phones the emblem shrinks, then goes with the subtitle and the homage line. */
 @media (orientation: portrait) and (max-width: 600px) {
     .ls-menu {
-        --rows: 4.5;
-        grid-template-columns: var(--mb-w);
+        --mb-w: min(172px, calc(50vw - 20px));
+        --mb-h: 40px;
+        --mb-gap: 5px;
+        margin: 10px 0 6px;
+    }
+    .ls-menu .menu-btn {
+        padding: 3px 10px;
+        font-size: 14px;
+    }
+    .ls-menu .menu-btn small {
+        font-size: 11px;
+    }
+}
+@media (orientation: portrait) and (max-height: 760px) {
+    .ls-emblem,
+    .ls-voxel,
+    .ls-emblem svg {
+        width: 72px;
+        height: 72px;
+    }
+    .ls-sub {
+        margin: 6px 0 4px;
+        font-size: 15px;
+    }
+    .ls-homage {
+        margin-top: 6px;
+    }
+}
+@media (orientation: portrait) and (max-height: 620px) {
+    .ls-emblem,
+    .ls-sub,
+    .ls-homage {
+        display: none;
     }
 }
 .menu-btn,

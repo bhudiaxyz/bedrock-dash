@@ -6,11 +6,12 @@
  *   desktops get the full look. A cave of voxels is cheap, so the tiers only trade
  *   resolution, anti-aliasing, bloom and particle count.
  *     high         desktop discrete GPU / Apple Silicon: DPR 2, 4x MSAA, bloom, soft shadows,
- *                  AO, 8x anisotropic filtering, uncapped frame rate
+ *                  AO, 8x anisotropic filtering, image-based light, uncapped frame rate
  *     mobile-high  flagship phone / tablet (Adreno 730+, Xclipse, Mali-G710+), any WebGL2 iPad /
- *                  iPhone: DPR 2 (≤ 3.7 MP), 2x MSAA, bloom, soft shadows, 4x aniso, 60 fps cap
+ *                  iPhone: DPR 2 (≤ 3.7 MP), 2x MSAA, bloom, soft shadows (redrawn every other
+ *                  frame), 4x aniso, image-based light, 60 fps cap
  *     mid          modern integrated GPU, 2019-23 phones: DPR 1.5 (≤ 2.1 MP), 2x MSAA, bloom,
- *                  hard shadows, 4x aniso, 60 fps
+ *                  hard shadows (every other frame), 4x aniso, image-based light, 60 fps
  *     low          older Intel UHD/HD, budget phones, software GL: DPR 1, no MSAA, no bloom, 60 fps
  *   Every tier but low meshes 2 micro voxels per macro voxel (voxelSub; low: 1). A third level
  *   would be under 3 px on screen at the game's camera distance (a cell is about 64 px tall on
@@ -53,6 +54,10 @@ export interface TierSettings {
     voxelSub: number;
     /** Most anisotropic filtering on the cave's textures (1 = off; capped by the GPU). */
     anisotropy: number;
+    /** The shadow map is redrawn every this many frames (1 = every frame; rocks move at 8 ticks a second). */
+    shadowEvery: number;
+    /** Image-based light (a small prefiltered room): soft reflections on steel, rivets, keys and gems. */
+    envLight: boolean;
 }
 
 const MP = 1e6;
@@ -69,6 +74,8 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         ao: true,
         voxelSub: 2,
         anisotropy: 8,
+        shadowEvery: 1,
+        envLight: true,
     },
     "mobile-high": {
         dprCap: 2,
@@ -82,6 +89,8 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         ao: false,
         voxelSub: 2,
         anisotropy: 4,
+        shadowEvery: 2,
+        envLight: true,
     },
     mid: {
         dprCap: 1.5,
@@ -96,6 +105,8 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         ao: false,
         voxelSub: 2,
         anisotropy: 4,
+        shadowEvery: 2,
+        envLight: true,
     },
     low: {
         dprCap: 1,
@@ -109,6 +120,8 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         ao: false,
         voxelSub: 1,
         anisotropy: 1,
+        shadowEvery: 1,
+        envLight: false,
     },
 };
 

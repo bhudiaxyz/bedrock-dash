@@ -137,7 +137,7 @@ export function menuNav(dx: number, dy: number) {
     }
     const next = best ?? els[(i + dx + dy + els.length) % els.length];
     next.focus({ preventScroll: true });
-    // The portrait menu scrolls in its own window: keep the focused tile in it.
+    // On short landscape screens the menu scrolls in its own window: keep the focused tile in it.
     next.scrollIntoView({ block: "nearest" });
 }
 

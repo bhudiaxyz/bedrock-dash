@@ -13,10 +13,11 @@
  *     top), crystalline (glinting flecks), shale (diagonal plates) or cracked (dried earth). Two
  *     variants use theme.dirtStyle and two use seeded second and third styles, all seeded
  *     differently, so a dirt field never repeats visibly.
- *   - caveTiles(theme, seed): brick (theme.brickStyle: running bond, ashlar blocks or cobbles,
- *     every stone its own shade), steel (theme.steelStyle: riveted, diamond tread or banded, all
+ *   - caveTiles(theme, seed): the wall (theme.brickStyle: granite, marble, columnar basalt or
+ *     strata, natural stone in the cave's colour, seamless from block to block), steel (theme.steelStyle: riveted, diamond tread or banded, all
  *     with the same bevelled rim), magic wall (brick with rune grooves, plus a glow map), amoeba,
- *     cracked brick (after a nearby blast), a locked door, slime, a conveyor and a growing wall.
+ *     cracked wall (after a nearby blast), a locked door, slime, a conveyor and a growing wall
+ *     (laid brick, so it stands out from the stone it grows from).
  *   - backdropTextures(theme, seed): the back wall seen through dug tunnels, in three layers:
  *       1. the theme gradient, quantised into flat bands;
  *       2. natural rock (theme.wall, mottled with soft patches of a second seeded style):
@@ -531,61 +532,148 @@ export function dirtTextures(th: Theme, seed: number) {
     );
 }
 
-const BRICK: Record<BrickStyle, (g: Ctx, r: () => number, c: number) => void> = {
-    // Staggered running bond: four courses of 7 × 3 bricks, each its own shade, some chipped.
-    running: (g, r, c) => {
-        g.fillStyle = css(c, 0.35);
-        g.fillRect(0, 0, 16, 16);
-        for (let row = 0; row < 4; row++) {
-            const off = row % 2 ? 4 : 0;
-            for (let x = -off; x < 16; x += 8) {
-                const k = 0.8 + r() * 0.35;
-                g.fillStyle = css(c, k);
-                px(g, x, row * 4, 7, 3);
-                if (x + 7 > 16) g.fillRect(0, row * 4, x + 7 - 16, 3);
-                g.fillStyle = css(c, k + 0.25);
-                px(g, x, row * 4, 6, 1);
-                if (r() < 0.35) {
-                    g.fillStyle = css(c, 0.45);
-                    px(g, x + 1 + Math.floor(r() * 5), row * 4 + 1 + Math.floor(r() * 2));
-                }
-            }
-        }
-    },
-    // Big dressed stone blocks, two courses, with tooling marks.
-    ashlar: (g, r, c) => {
-        g.fillStyle = css(c, 0.3);
-        g.fillRect(0, 0, 16, 16);
-        for (let row = 0; row < 2; row++) {
-            const off = row % 2 ? 5 : 0;
-            for (let x = -off; x < 16; x += 10) {
-                const k = 0.78 + r() * 0.3;
-                const w = 9;
-                g.fillStyle = css(c, k);
-                px(g, x, row * 8, w, 7);
-                if (x + w > 16) g.fillRect(0, row * 8, x + w - 16, 7);
-                g.fillStyle = css(c, k + 0.28);
-                px(g, x, row * 8, w - 1, 1);
-                g.fillStyle = css(c, k * 0.7);
-                for (let t = 0; t < 3; t++) px(g, x + 1 + Math.floor(r() * 7), row * 8 + 2 + Math.floor(r() * 4), 2, 1);
-            }
-        }
-    },
-    // Rounded field stones set in mortar.
-    cobbles: (g, r, c) => {
-        g.fillStyle = css(c, 0.32);
-        g.fillRect(0, 0, 16, 16);
-        for (let i = 0; i < 9; i++) {
-            const x = (i % 3) * 5.4 + 2.6 + (r() - 0.5) * 1.5,
-                y = Math.floor(i / 3) * 5.4 + 2.6 + (r() - 0.5) * 1.5,
-                rad = 2 + r() * 0.6;
-            const k = 0.75 + r() * 0.35;
+/** A staggered running bond: four courses of 7 × 3 bricks, each its own shade, some chipped (the magic and growing walls). */
+function runningBond(g: Ctx, r: () => number, c: number) {
+    g.fillStyle = css(c, 0.35);
+    g.fillRect(0, 0, 16, 16);
+    for (let row = 0; row < 4; row++) {
+        const off = row % 2 ? 4 : 0;
+        for (let x = -off; x < 16; x += 8) {
+            const k = 0.8 + r() * 0.35;
             g.fillStyle = css(c, k);
-            g.beginPath();
-            g.ellipse(x, y, rad, rad * (0.8 + r() * 0.2), r() * 3, 0, Math.PI * 2);
-            g.fill();
-            g.fillStyle = css(c, k + 0.3);
-            g.fillRect(Math.floor(x - 1), Math.floor(y - rad + 0.5), 2, 1);
+            px(g, x, row * 4, 7, 3);
+            if (x + 7 > 16) g.fillRect(0, row * 4, x + 7 - 16, 3);
+            g.fillStyle = css(c, k + 0.25);
+            px(g, x, row * 4, 6, 1);
+            if (r() < 0.35) {
+                g.fillStyle = css(c, 0.45);
+                px(g, x + 1 + Math.floor(r() * 5), row * 4 + 1 + Math.floor(r() * 2));
+            }
+        }
+    }
+}
+
+/**
+ * A wandering line across the tile that leaves the right edge `climb` rows (a multiple of 16)
+ * from where it entered the left, so drawn with px's wrap it runs on unbroken from block to
+ * block (every wall block shows the same tile); a climb of ±16 crosses the tile diagonally.
+ */
+function seamless(r: () => number, wander: number, climb = 0) {
+    const ys = [r() * 16];
+    for (let x = 1; x < 16; x++) ys.push(ys[x - 1] + climb / 16 + (r() - 0.5) * wander);
+    const drift = (ys[15] + (ys[15] - ys[14]) - ys[0] - climb) / 16;
+    return ys.map((y, x) => Math.round(y - drift * x));
+}
+
+/** The cave's colour pulled toward another (a stone's own hue, tinted by the cave). */
+const toward = (c: number, to: number, k: number) => new THREE.Color(c).lerp(new THREE.Color(to), k).getHex();
+
+// Natural stone for the cave walls, in the cave's own colour. No mortar: a wall reads as one mass.
+const STONE: Record<BrickStyle, (g: Ctx, r: () => number, c: number) => void> = {
+    // Speckled granite: a grainy mid-tone with dark mica, pale quartz and warm feldspar grains.
+    granite: (g, r, c) => {
+        for (let y = 0; y < 16; y++)
+            for (let x = 0; x < 16; x++) {
+                const p = r();
+                g.fillStyle =
+                    p < 0.13
+                        ? css(c, 0.38)
+                        : p < 0.23
+                          ? css(c, 1.45)
+                          : p < 0.29
+                            ? css(toward(c, 0xc8866a, 0.55))
+                            : css(c, 0.74 + r() * 0.14);
+                g.fillRect(x, y, 1, 1);
+            }
+        // A few grains in pairs, so the speckle has some coarser crystals in it.
+        for (let k = 0; k < 5; k++) {
+            g.fillStyle = r() < 0.5 ? css(c, 0.32) : css(c, 1.55);
+            px(g, Math.floor(r() * 16), Math.floor(r() * 16), r() < 0.5 ? 2 : 1, r() < 0.5 ? 1 : 2);
+        }
+    },
+    // Veined marble: a pale, softly clouded face crossed diagonally by one strong, wandering vein,
+    // with a faint one drifting across (both seamless, so they run on across the wall).
+    marble: (g, r, c) => {
+        g.fillStyle = css(c, 1.38);
+        g.fillRect(0, 0, 16, 16);
+        for (let k = 0; k < 7; k++) {
+            g.fillStyle = css(c, 1.22 + r() * 0.12);
+            px(g, Math.floor(r() * 16), Math.floor(r() * 16), 2 + Math.floor(r() * 4), 1 + Math.floor(r() * 3));
+        }
+        const faint = seamless(r, 1.4),
+            vein = seamless(r, 3.2, 16);
+        g.fillStyle = css(c, 1.24);
+        faint.forEach((y, x) => px(g, x, y));
+        vein.forEach((y, x) => {
+            g.fillStyle = css(c, 0.62);
+            px(g, x, y);
+            // The vein thickens where it turns, and a pale halo runs beside it.
+            if (x && Math.abs(y - vein[x - 1]) > 0) px(g, x, vein[x - 1]);
+            g.fillStyle = css(c, 1.55);
+            px(g, x, y - 1);
+        });
+    },
+    // Columnar basalt: charcoal stone (only tinted by the cave's colour) in columns of uneven
+    // width, a fine grain on each face, dark joints, and cross-fractures at each column's own heights.
+    basalt: (g, r, c) => {
+        const b = toward(c, 0x34343a, 0.85);
+        g.fillStyle = css(b, 0.45);
+        g.fillRect(0, 0, 16, 16);
+        for (let x = 0; x < 16;) {
+            const w = Math.min(16 - x, 4 + Math.floor(r() * 4)),
+                k = 0.85 + r() * 0.3;
+            for (let y = 0; y < 16; y++)
+                for (let i = 0; i < w - 1; i++) {
+                    g.fillStyle = css(b, k + (r() - 0.5) * 0.22);
+                    g.fillRect(x + i, y, 1, 1);
+                }
+            // A faint lit facet down one edge of each column, broken where the light misses it.
+            g.fillStyle = css(b, k + 0.12);
+            for (let y = 0; y < 16; y++) if (r() < 0.7) g.fillRect(x, y, 1, 1);
+            // Cross-fractures, stepped where they cross the face; and the odd gas pit.
+            g.fillStyle = css(b, 0.45);
+            for (let y = 1 + Math.floor(r() * 6); y < 16; y += 4 + Math.floor(r() * 6)) {
+                const half = Math.floor((w - 1) / 2);
+                g.fillRect(x, y, half, 1);
+                px(g, x + half, y + 1, w - 1 - half, 1);
+            }
+            if (r() < 0.7) px(g, x + 1 + Math.floor(r() * (w - 2)), Math.floor(r() * 16));
+            x += w;
+        }
+    },
+    // Sedimentary strata: horizontal beds of different tones and thicknesses, gently warped (the
+    // warp is seamless, so beds run on from block to block), with broken seams and grit.
+    strata: (g, r, c) => {
+        const warp = seamless(r, 0.9);
+        const w0 = warp[0];
+        const beds: [number, number][] = [];
+        for (let y = 0; y < 16;) {
+            const h = 2 + Math.floor(r() * 3);
+            beds.push([y, 0.6 + r() * 0.45]);
+            y += h;
+        }
+        for (let x = 0; x < 16; x++) {
+            const dy = Math.max(-1, Math.min(1, warp[x] - w0));
+            for (let b = 0; b < beds.length; b++) {
+                const top = beds[b][0],
+                    end = b + 1 < beds.length ? beds[b + 1][0] : 16;
+                g.fillStyle = css(c, beds[b][1]);
+                for (let y = top; y < end; y++) px(g, x, y + dy);
+                // The top of each bed catches the light.
+                g.fillStyle = css(c, beds[b][1] + 0.12);
+                px(g, x, top + dy);
+            }
+        }
+        // Broken bedding seams and a little grit.
+        g.fillStyle = css(c, 0.4);
+        for (let k = 0; k < 3; k++) {
+            const [y] = beds[1 + Math.floor(r() * (beds.length - 1))];
+            const x = Math.floor(r() * 12);
+            px(g, x, y, 3 + Math.floor(r() * 4), 1);
+        }
+        for (let k = 0; k < 6; k++) {
+            g.fillStyle = r() < 0.5 ? css(c, 0.45) : css(c, 1.3);
+            px(g, Math.floor(r() * 16), Math.floor(r() * 16));
         }
     },
 };
@@ -639,7 +727,7 @@ function rivet(g: Ctx, c: number, x: number, y: number) {
 }
 
 export function caveTiles(th: Theme, seed: number) {
-    const brick = canvasTex(16, (g, r) => BRICK[th.brickStyle](g, r, th.brick), seed + 11);
+    const brick = canvasTex(16, (g, r) => STONE[th.brickStyle](g, r, th.brick), seed + 11);
     const steel = canvasTex(
         16,
         (g, r) => {
@@ -661,7 +749,7 @@ export function caveTiles(th: Theme, seed: number) {
     const magic = canvasTex(
         16,
         (g, r) => {
-            BRICK.running(g, r, 0x5a4a7a);
+            runningBond(g, r, 0x5a4a7a);
             for (let i = 0; i < 6; i++)
                 runes.push([Math.floor(r() * 14), Math.floor(r() * 4) * 4 + 1, 1 + Math.floor(r() * 3), 1]);
             g.fillStyle = "#1a1030";
@@ -700,11 +788,11 @@ export function caveTiles(th: Theme, seed: number) {
         },
         seed + 15
     );
-    // Brick cracked by a nearby blast: the same bond with dark fractures across it.
+    // Wall cracked by a nearby blast: the same stone with dark fractures across it.
     const brickCracked = canvasTex(
         16,
         (g, r) => {
-            BRICK[th.brickStyle](g, r, th.brick);
+            STONE[th.brickStyle](g, r, th.brick);
             g.fillStyle = "rgba(0,0,0,0.65)";
             for (let k = 0; k < 3; k++) {
                 let x = 3 + Math.floor(r() * 10),
@@ -771,11 +859,12 @@ export function caveTiles(th: Theme, seed: number) {
         },
         seed + 18
     );
-    // Growing wall: the cave's brick with outward arrows, so it reads as "this spreads".
+    // Growing wall: brick in the cave's wall colour, with outward arrows, so it reads as "this spreads"
+    // (laid brick, not the plain wall's natural stone, so it stands out from the wall it grows from).
     const grow = canvasTex(
         16,
         (g, r) => {
-            BRICK.running(g, r, th.brick);
+            runningBond(g, r, th.brick);
             g.fillStyle = "rgba(255,240,180,0.75)";
             for (const [x, dir] of [
                 [2, -1],

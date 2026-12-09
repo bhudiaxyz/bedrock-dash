@@ -19,7 +19,8 @@
  *     Hall of fame, Difficulty, How to play, Sound.
  *   - High scores / Hall of fame (ui/scores.ts): menu sheets, and at a classic game over
  *     offerScore(), which signs whichever of the two tables the score makes.
- *   - Attract runs are solved once each; the next one in idle time (whenIdle).
+ *   - Caves ahead (prefetch): the next classic cave, and the next attract cave and its solver run,
+ *     are generated and proven in src/cave-worker.ts, off the main thread (idle time without one).
  *   - Runs (`Run`): classic (cave after cave), daily (today's cave), rush (gem rush), custom (an
  *     editor or shared cave) and replay (a recorded best run, fed tick by tick).
  *   - onEvent(g, e, c, r, strength): effects for any game (attract included); for the live run
@@ -96,8 +97,9 @@ import {
     wireHowTo,
 } from "./ui/menu";
 import { T, type Cave } from "./world/caves";
-import { caveFor, dailyCave, dayNumber, rushCave, tipFor } from "./world/levels";
+import { caveFor, dailyCave, dayNumber, primeCave, rushCave, tipFor } from "./world/levels";
 import { solve } from "./world/solver";
+import type { CaveJob } from "./cave-worker";
 
 const IDLE: Input = { up: false, down: false, left: false, right: false, snap: false };
 /**
@@ -197,10 +199,39 @@ async function step(i: number) {
     await nextFrame();
 }
 
-const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+/** The next frame (a timeout in a hidden tab, which gets no frames: the boot still finishes). */
+const nextFrame = () =>
+    new Promise<void>((r) => (document.hidden ? setTimeout(r, 0) : requestAnimationFrame(() => r())));
 /** Work for when the browser is idle (Safari before 18 has no requestIdleCallback: a timeout). */
 const whenIdle = (fn: () => void) =>
     "requestIdleCallback" in window ? requestIdleCallback(fn, { timeout: IDLE_WAIT_MS }) : setTimeout(fn, IDLE_WAIT_MS);
+
+/**
+ * Caves are generated and proven ahead of need in a worker (src/cave-worker.ts): the next classic
+ * cave while this one is played, the next attract cave (and its solver run) behind the menu. With
+ * no worker (or a failed one) caveFor still makes any cave on the spot.
+ */
+let caveWorker: Worker | undefined;
+const asked = new Set<string>();
+try {
+    caveWorker = new Worker(new URL("./cave-worker.ts", import.meta.url), { type: "module" });
+    caveWorker.onmessage = ({ data }: MessageEvent<{ n: number; cave: Cave; trace?: number[] }>) => {
+        primeCave(data.n, data.cave);
+        if (data.trace && !attractRuns.has(data.n)) attractRuns.set(data.n, data.trace);
+    };
+    caveWorker.onerror = () => (caveWorker = undefined);
+} catch {
+    caveWorker = undefined;
+}
+
+/** Asks the worker for cave n (and its solver run); false if there is no worker to ask. */
+function prefetch(n: number, trace = false) {
+    if (!caveWorker) return false;
+    const job: CaveJob = { n, trace };
+    const key = `${n} ${trace}`;
+    if (!asked.has(key)) (asked.add(key), caveWorker.postMessage(job));
+    return true;
+}
 
 function bootError(sub: string, tip: string) {
     $(".ls-sub").textContent = sub;
@@ -259,7 +290,8 @@ function attractRun(n: number) {
 
 /**
  * The next attract cave, playing the solver's own run of it (silently: effects only). The one
- * after is generated and solved while the browser is idle, so switching never hitches the menu.
+ * after is generated and solved in the cave worker (or, without one, while the browser is idle),
+ * so switching never hitches the menu.
  */
 function nextAttract() {
     const n = ATTRACT[attractK++ % ATTRACT.length];
@@ -267,7 +299,8 @@ function nextAttract() {
     attractTick = 0;
     attract = new Game(n, { cave: caveFor(n), mode: "single" });
     attract.onEvent = (e, c, r, s) => onEvent(attract, e, c, r, s);
-    whenIdle(() => attractRun(ATTRACT[attractK % ATTRACT.length]));
+    const next = ATTRACT[attractK % ATTRACT.length];
+    if (!prefetch(next, true)) whenIdle(() => attractRun(next));
 }
 
 function showMenu() {
@@ -684,7 +717,7 @@ function frame(now: number) {
             shownCave = game.cave;
             governor.reset();
             showIntro(game.n, game.cave.name, introFacts(game), run.kind);
-            if (run.kind === "classic") record(game.score, game.n);
+            if (run.kind === "classic") (record(game.score, game.n), prefetch(game.n + 1));
         }
         drawHud(game, save.best, run.kind);
         const left = game.time;

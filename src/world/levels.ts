@@ -16,6 +16,7 @@
  *     quota is trimmed to what it managed and the cave is re-proven. `solved` records the bot's
  *     time, which floors the clock (core/game.ts SOLVE_MARGIN).
  *
+ *   - primeCave(n, cave): hands caveFor a cave the cave worker (src/cave-worker.ts) made.
  *   - dailyCave(day) / rushCave(seed): the daily cave (one seeded, proven cave per UTC day, built at
  *     DAILY_LEVEL) and a gem rush cave (random each time, built at RUSH_LEVEL).
  *
@@ -213,6 +214,14 @@ export function caveFor(n: number): Cave {
     let cv = cache.get(n);
     if (!cv) cache.set(n, (cv = n < AUTHORED.length ? authored(n) : proven(n)));
     return cv;
+}
+
+/**
+ * Keeps a cave worked out elsewhere (main.ts's cave worker runs this same, deterministic code, so
+ * it is the cave caveFor(n) would make), so caveFor needn't generate and solve it on the spot.
+ */
+export function primeCave(n: number, cv: Cave) {
+    if (!cache.has(n)) cache.set(n, cv);
 }
 
 /** Difficulty level (cave index) the daily cave and gem rush are built at. */

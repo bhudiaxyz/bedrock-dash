@@ -21,7 +21,9 @@
  *     glow), amoeba (wobble), explosions, the magic wall, inbox and exit; poses the digger and
  *     creatures; moves the camera; renders. The digger turns side-on and leans into a boulder
  *     it is pushing, which quivers, with boot dust; a gem pickup (game.gotAt) cues its cheer.
- *   - warmup(): compileAsync over the whole scene plus one composer render, at boot.
+ *   - warmup(): compileAsync over the whole scene (hidden objects shown for it) plus one composer
+ *     render, at boot.
+ *   - Tier extras: image-based light per material (SHEEN), the shadow cadence (shadowEvery).
  *   - burst(c, r, color, n) / halo(c, r, color): sparks and the voxel pickup halo at a cell.
  *   - crumble / impact / blast: dug dirt breaking into voxel chunks; a rock landing (grit, dust
  *     and a camera shake scaled by the drop); an explosion's wreckage and a bigger shake.
@@ -53,6 +55,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { BOMB_FUSE, BOOM_TICKS, FALL, INBOX_TICKS, TICK, type Game } from "../core/game";
 import { COLORS, hdr, themeFor } from "../core/palette";
 import { rng } from "../core/random";
@@ -89,6 +92,11 @@ const FACE_R = -0.45,
 const BACKDROP_BRIGHTNESS = 0.5;
 const BACKDROP_GLOW = 0.35;
 const BLOOM_STRENGTH = 0.5;
+/**
+ * Image-based light (tiers with envLight), per material: a sheen on steel, a brighter one on the
+ * small metal parts and gems, none on earth (a scene-wide fill washes the dirt and steel out).
+ */
+const SHEEN = { steel: 0.06, metal: 0.25, gem: 0.2 };
 /** Walk cycle radians per cell moved. */
 const STRIDE = 3.1;
 /** Pushing: how far the digger leans into the boulder's cell, and how side-on it turns (1 = the usual 3/4 view). */
@@ -230,17 +238,28 @@ export class View {
     private bloom?: UnrealBloomPass;
     private dprScale = 1;
     private lost = false;
+    /** The prefiltered room for SHEEN (null on tiers without envLight). */
+    private env: THREE.Texture | null = null;
+    /** Frames rendered, for the tier's shadow cadence (shadowEvery). */
+    private frames = 0;
     onContextLost = () => {};
 
     constructor(
         host: HTMLElement,
         private ts: TierSettings
     ) {
-        this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+        // No stencil (nothing uses it) and no canvas MSAA (the composer's target has its own).
+        this.renderer = new THREE.WebGLRenderer({
+            antialias: false,
+            stencil: false,
+            powerPreference: "high-performance",
+        });
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.toneMappingExposure = 1.1;
         this.renderer.shadowMap.enabled = ts.shadowMap > 0;
         this.renderer.shadowMap.type = THREE.PCFShadowMap;
+        // Redrawn by hand every shadowEvery frames on the tiers that thin it out (sync()).
+        this.renderer.shadowMap.autoUpdate = ts.shadowEvery <= 1;
         host.append(this.renderer.domElement);
         // Mobile browsers drop the GPU context under memory pressure; preventDefault lets it be
         // restored (three.js re-uploads lazily). Until then nothing renders and main.ts pauses.
@@ -253,6 +272,7 @@ export class View {
         el.addEventListener("webglcontextrestored", () => (this.lost = false));
 
         this.scene.background = new THREE.Color(COLORS.ui.bg);
+        this.envLight();
         if (ts.shadowMap) {
             this.key.castShadow = true;
             this.key.shadow.mapSize.set(ts.shadowMap, ts.shadowMap);
@@ -294,6 +314,22 @@ export class View {
         this.composer.addPass(new OutputPass());
         this.resize();
         new ResizeObserver(() => this.resize()).observe(host);
+    }
+
+    /** A small prefiltered room as image-based light (tiers with envLight; low skips the cost). */
+    private envLight() {
+        if (!this.ts.envLight) return;
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        const room = new RoomEnvironment();
+        // After a context loss the room's render target comes back empty: no sheen, nothing worse.
+        this.env = pmrem.fromScene(room, 0.04).texture;
+        room.dispose();
+        pmrem.dispose();
+    }
+
+    /** Material parameters for a SHEEN strength (nothing without the room). */
+    private sheen(k: number): THREE.MeshStandardMaterialParameters {
+        return this.env ? { envMap: this.env, envMapIntensity: k } : {};
     }
 
     resize() {
@@ -346,11 +382,21 @@ export class View {
     async warmup(g: Game) {
         this.sync(g, 0);
         // The cave build (textures, meshes) and the shader compile are each long: a frame between
-        // them lets the splash paint and input run.
-        await new Promise((r) => requestAnimationFrame(r));
+        // them lets the splash paint and input run (a timeout in a hidden tab, which gets no frames).
+        await new Promise((r) => (document.hidden ? setTimeout(r, 0) : requestAnimationFrame(r)));
         this.effects.burst(g.w / 2, g.h / 2, new THREE.Color(0, 0, 0), 1, 0);
-        await this.renderer.compileAsync(this.scene, this.camera);
-        this.composer.render();
+        // compileAsync skips hidden objects, so show everything that starts hidden (the open exit's
+        // frame, the "!" warning, the flood, spare creatures) or its first appearance compiles mid-play.
+        const hidden: THREE.Object3D[] = [];
+        this.scene.traverse((o) => !o.visible && (hidden.push(o), (o.visible = true)));
+        // three.js's promise never settles once the context is lost: don't let the boot hang on it.
+        const el = this.renderer.domElement;
+        await Promise.race([
+            this.renderer.compileAsync(this.scene, this.camera),
+            new Promise((r) => el.addEventListener("webglcontextlost", r, { once: true })),
+        ]);
+        for (const o of hidden) o.visible = false;
+        if (!this.lost) this.composer.render();
         this.effects.clear();
     }
 
@@ -775,6 +821,8 @@ export class View {
         this.realLast = now;
         this.moveCamera(g, real, now);
         this.effects.update(dt);
+        if (this.ts.shadowEvery > 1 && this.frames++ % this.ts.shadowEvery === 0)
+            this.renderer.shadowMap.needsUpdate = true;
         if (!this.lost) this.composer.render();
     }
 
@@ -948,7 +996,16 @@ export class View {
         const cube = cached("cube", () => new RoundedBoxGeometry(1, 1, DEPTH, 2, 0.06));
         const std = (o: THREE.MeshStandardMaterialParameters) =>
             new THREE.MeshStandardMaterial({ roughness: 0.85, ...o });
-        this.steel = layer(cube, std({ map: tiles.steel, bumpMap: tiles.steel, metalness: 0.45, roughness: 0.45 }));
+        this.steel = layer(
+            cube,
+            std({
+                map: tiles.steel,
+                bumpMap: tiles.steel,
+                metalness: 0.45,
+                roughness: 0.45,
+                ...this.sheen(SHEEN.steel),
+            })
+        );
         this.brick = layer(cube, std({ map: tiles.brick, bumpMap: tiles.brick, bumpScale: 2 }));
         this.magicMat = std({
             map: tiles.magic,
@@ -989,6 +1046,7 @@ export class View {
                 toneMapped: false,
                 color: hdr(th.gem, GEM_GLOW * (cut ? 0.9 : 1)),
                 emissive: new THREE.Color(th.gem).multiplyScalar(0.45),
+                ...this.sheen(SHEEN.gem),
             });
         this.gems = gemGeometries().map((geo, cut) => layer(geo, gemMat(cut)));
         this.gemGlow = layer(
@@ -1029,7 +1087,10 @@ export class View {
         this.beltR = layer(cube, std({ map: this.beltMaps[0], roughness: 0.5, metalness: 0.3 }));
         this.beltL = layer(cube, std({ map: this.beltMaps[1], roughness: 0.5, metalness: 0.3 }));
         this.growM = layer(cube, std({ map: tiles.grow, bumpMap: tiles.grow, bumpScale: 2 }));
-        this.bombM = layer(bombGeometry(), std({ vertexColors: true, roughness: 0.4, metalness: 0.2 }));
+        this.bombM = layer(
+            bombGeometry(),
+            std({ vertexColors: true, roughness: 0.4, metalness: 0.2, ...this.sheen(SHEEN.metal) })
+        );
         this.fuseM = layer(
             cached("unit", () => new THREE.BoxGeometry(1, 1, 1)),
             new THREE.MeshBasicMaterial({ toneMapped: false }),
@@ -1038,7 +1099,14 @@ export class View {
         );
         this.keyM = layer(
             keyGeometry(),
-            std({ vertexColors: true, roughness: 0.3, metalness: 0.7, emissive: 0xf0c040, emissiveIntensity: 0.35 })
+            std({
+                vertexColors: true,
+                roughness: 0.3,
+                metalness: 0.7,
+                emissive: 0xf0c040,
+                emissiveIntensity: 0.35,
+                ...this.sheen(SHEEN.metal),
+            })
         );
         this.water = new THREE.Mesh(
             cached("unit", () => new THREE.BoxGeometry(1, 1, 1)),
@@ -1120,7 +1188,7 @@ export class View {
         );
         this.rivets = layer(
             cached(`rivets ${SUB}`, rivetGeometry),
-            std({ vertexColors: true, roughness: 0.35, metalness: 0.6 }),
+            std({ vertexColors: true, roughness: 0.35, metalness: 0.6, ...this.sheen(SHEEN.metal) }),
             size,
             false
         );
@@ -1142,7 +1210,10 @@ export class View {
             this.growM,
         ];
         const block = (map: THREE.Texture, emissive: number, at: { c: number; r: number }) => {
-            const m = new THREE.Mesh(cube, std({ map, emissive, emissiveIntensity: 0, metalness: 0.4 }));
+            const m = new THREE.Mesh(
+                cube,
+                std({ map, emissive, emissiveIntensity: 0, metalness: 0.4, ...this.sheen(SHEEN.steel) })
+            );
             m.position.set(this.wx(at.c), this.wy(at.r), 0);
             this.level.add(shadows(m));
             return m;
