@@ -23,7 +23,7 @@
  *     their settings, with one shared glow material; and cached(name, make) for any fixed
  *     geometry (view.ts block shapes, models.ts gems, bombs, keys, boulders).
  *
- * See also: render/characters.ts, render/models.ts, render/view.ts, render/emblem.ts;
+ * See also: render/characters.ts, render/creatures.ts, render/models.ts, render/view.ts, render/emblem.ts;
  * CONTRIBUTING.md "7. Rendering".
  */
 import * as THREE from "three";

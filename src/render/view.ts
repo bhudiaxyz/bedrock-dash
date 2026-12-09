@@ -14,7 +14,7 @@
  *   - build(game): disposes the previous cave and builds this one: the back wall, then one
  *     InstancedMesh per look (steel, brick, magic wall, four dirt variants, amoeba, four boulder
  *     variants, two gem cuts and their glow halos, explosions), the inbox and exit blocks, and
- *     the creature pools (render/characters.ts), painted in the cave's own colours.
+ *     the creature pools (render/creatures.ts), painted in the cave's own colours.
  *   - sync(game, dt): rebuilds on a new cave; re-lays the still layers (steel, brick, dirt,
  *     magic) only when the game has ticked or reloaded; poses every mover each frame, interpolated between
  *     ticks by game.alpha and each cell's dx / dy; animates gems (a slow tumble, a flicker, a
@@ -46,7 +46,8 @@
  *     flinch near the digger or a falling rock; glow-worms; the open exit's chasing voxel frame and the motes drawn into it.
  *   - screenOf(c, r): a cell's screen position (main.ts flies collected gems to the HUD from it).
  *
- * See also: core/game.ts, core/palette.ts, render/paint.ts, render/models.ts; CONTRIBUTING.md "7. Rendering".
+ * See also: core/game.ts, core/palette.ts, render/paint.ts, render/backdrop.ts, render/models.ts,
+ * render/characters.ts, render/creatures.ts; CONTRIBUTING.md "7. Rendering".
  */
 import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -56,14 +57,15 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { BOOM, BOOM_GEM, EMBER, EXIT, GRIT, KEY_GOLD, MAGIC, ROCK, UI } from "../core/colors";
+import { BOOM, BOOM_GEM, EMBER, EXIT, GRIT, KEY_GOLD, MAGIC, UI } from "../core/colors";
 import { BOMB_FUSE, BOOM_TICKS, FALL, INBOX_TICKS, TICK, type Game } from "../core/game";
 import { hdr, themeFor } from "../core/palette";
 import { rng } from "../core/random";
 import { T, type Cave } from "../world/caves";
 import { Effects } from "../fx/effects";
 import type { TierSettings } from "./tier";
-import { backdropTextures, caveTiles, DIRT_VARIANTS, dirtTextures, seedOf } from "./paint";
+import { backdropTextures } from "./backdrop";
+import { caveTiles, DIRT_VARIANTS, dirtTextures, seedOf } from "./paint";
 import {
     bombGeometry,
     BOULDER_VARIANTS,
@@ -72,9 +74,13 @@ import {
     gemGeometries,
     glowTexture,
     keyGeometry,
+    rimGeometry,
+    rivetGeometry,
+    stoneGeometry,
 } from "./models";
-import { creatureModel, diggerModel, type Character, type CreatureKind, type Mode } from "./characters";
-import { cached, microGeometry, SUB, VOX, voxelGeometry, type Box } from "./voxel";
+import { diggerModel, type Character, type Mode } from "./characters";
+import { creatureModel, type CreatureKind } from "./creatures";
+import { cached, SUB, VOX, voxelGeometry } from "./voxel";
 
 const DEPTH = 1;
 const FOV = 32;
@@ -1243,60 +1249,6 @@ export class View {
         this.zoom = g.demo ? this.camDist : this.wholeDist;
         this.shake = 0;
     }
-}
-
-/**
- * A broken-soil rim: a sparse row of half-height voxels along the front of a cell's top face.
- * view.rim() turns it to face any side.
- */
-function rimGeometry() {
-    const r = rng(5150);
-    const boxes: Box[] = [];
-    // A thin, broken lip: one voxel at most, on about half the columns, across the front half of
-    // the face only, so the tunnel stays open and the digger in it stays easy to see.
-    for (let x = 0; x < 8; x++) {
-        if (r() < 0.45) continue;
-        for (let z = 0; z < 4; z++)
-            if (r() < 0.7)
-                boxes.push([x, 0, z, 1, 1, 1, new THREE.Color(0xffffff).multiplyScalar(0.7 + r() * 0.3).getHex()]);
-    }
-    // Half-height voxels: the lip stands an eighth of a voxel row proud, not a whole one.
-    return voxelGeometry(boxes, [4, -4, 0]).scale(1, 0.5, 1).translate(0, 0.25, 0);
-}
-
-/**
- * Stones set into a dirt cell's front face: a few half-voxel pebbles (1/16 of a cell), some
- * doubled, standing a sixteenth proud of the face (dirt faces sit at z = 0.46).
- */
-function stoneGeometry(v: number) {
-    const r = rng(6100 + v * 37);
-    const COLS = [ROCK, GRIT, 0x6a625a, 0xd8ccb8, 0x9a7a5a];
-    const boxes: Box[] = [];
-    for (let k = 0; k < 6; k++) {
-        const w = r() < 0.4 ? 2 : 1,
-            h = r() < 0.3 ? 2 : 1;
-        boxes.push([
-            1 + Math.floor(r() * (14 - w)),
-            1 + Math.floor(r() * (14 - h)),
-            0,
-            w,
-            h,
-            1,
-            COLS[Math.floor(r() * COLS.length)],
-        ]);
-    }
-    return microGeometry(boxes, [8, 8, 0]).translate(0, 0, 0.46);
-}
-
-/** Four raised rivets near a steel block's corners (steel faces sit at z = 0.5). */
-function rivetGeometry() {
-    const boxes: Box[] = [
-        [2, 2, 0, 2, 2, 1, 0xffffff],
-        [12, 2, 0, 2, 2, 1, 0xffffff],
-        [2, 12, 0, 2, 2, 1, 0xffffff],
-        [12, 12, 0, 2, 2, 1, 0xffffff],
-    ];
-    return microGeometry(boxes, [8, 8, 0]).translate(0, 0, 0.5);
 }
 
 function hash(x: number, y: number) {

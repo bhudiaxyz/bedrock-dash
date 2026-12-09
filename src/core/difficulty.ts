@@ -16,7 +16,7 @@
  *   - BAND_NAMES: the intro card's label for each band.
  *
  * Usage
- *   world/caves.ts (generation), render/characters.ts (which creatures appear), ui/menu.ts.
+ *   world/caves.ts (generation), render/creatures.ts (which creatures appear), ui/menu.ts.
  *
  * See also: scripts/check.ts (the curve never eases); CONTRIBUTING.md "5. Generation and difficulty".
  */

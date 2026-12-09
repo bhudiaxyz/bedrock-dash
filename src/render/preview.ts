@@ -20,10 +20,11 @@
  *   - Only exists while the sheet is open: no cost during play.
  *   - No spare WebGL context: the canvas stays blank and the text still describes the creature.
  *
- * See also: render/characters.ts (CREATURES), render/models.ts (OBJECTS), ui/menu.ts.
+ * See also: render/creatures.ts (CREATURES), render/models.ts (OBJECTS), ui/menu.ts.
  */
 import * as THREE from "three";
-import { CREATURES, diggerModel, type Character } from "./characters";
+import { diggerModel, type Character } from "./characters";
+import { CREATURES } from "./creatures";
 import { OBJECTS, propModel, type PropId } from "./models";
 
 const SIZE = 192;

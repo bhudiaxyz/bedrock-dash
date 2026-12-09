@@ -30,7 +30,7 @@
  */
 import { bandName, isIntermission } from "../core/difficulty";
 import type { CaveResult } from "../core/game";
-import { CREATURES } from "../render/characters";
+import { CREATURES } from "../render/creatures";
 import { OBJECTS } from "../render/models";
 import { caveName } from "../world/caves";
 

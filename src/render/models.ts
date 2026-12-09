@@ -11,6 +11,8 @@
  *   - gemGeometries(): two cuts, a brilliant (a faceted lathe) and an octahedron, flat-shaded so
  *     the facets catch the light as they turn.
  *   - glowTexture(): a soft radial dot for the additive halo behind each gem.
+ *   - rimGeometry() / stoneGeometry(v) / rivetGeometry(): earth detail view.ts instances: a
+ *     broken-soil lip for tunnel faces, micro-voxel stones on dirt, and rivets on steel.
  *   - bombGeometry() / keyGeometry(): the voxel bomb and key.
  *   - propModel(id): a little turntable model for How to play, posed like a Character:
  *       boulder rolls, gem spins and glows, amoeba wobbles, magic wall shimmers, exit flashes,
@@ -22,7 +24,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { EXIT, KEY_GOLD, ROCK } from "../core/colors";
+import { EXIT, GRIT, KEY_GOLD, ROCK } from "../core/colors";
 import { hdr, PALETTES } from "../core/palette";
 import { rng } from "../core/random";
 import type { Character } from "./characters";
@@ -96,6 +98,62 @@ function buildBoulders() {
         fine.dispose();
         return merged;
     });
+}
+
+// ---- Earth detail (view.ts lays these on dirt faces, tunnel edges and steel) ----------------------
+
+/**
+ * A broken-soil rim: a sparse row of half-height voxels along the front of a cell's top face.
+ * view.rim() turns it to face any side.
+ */
+export function rimGeometry() {
+    const r = rng(5150);
+    const boxes: Box[] = [];
+    // A thin, broken lip: one voxel at most, on about half the columns, across the front half of
+    // the face only, so the tunnel stays open and the digger in it stays easy to see.
+    for (let x = 0; x < 8; x++) {
+        if (r() < 0.45) continue;
+        for (let z = 0; z < 4; z++)
+            if (r() < 0.7)
+                boxes.push([x, 0, z, 1, 1, 1, new THREE.Color(0xffffff).multiplyScalar(0.7 + r() * 0.3).getHex()]);
+    }
+    // Half-height voxels: the lip stands an eighth of a voxel row proud, not a whole one.
+    return voxelGeometry(boxes, [4, -4, 0]).scale(1, 0.5, 1).translate(0, 0.25, 0);
+}
+
+/**
+ * Stones set into a dirt cell's front face: a few half-voxel pebbles (1/16 of a cell), some
+ * doubled, standing a sixteenth proud of the face (dirt faces sit at z = 0.46).
+ */
+export function stoneGeometry(v: number) {
+    const r = rng(6100 + v * 37);
+    const COLS = [ROCK, GRIT, 0x6a625a, 0xd8ccb8, 0x9a7a5a];
+    const boxes: Box[] = [];
+    for (let k = 0; k < 6; k++) {
+        const w = r() < 0.4 ? 2 : 1,
+            h = r() < 0.3 ? 2 : 1;
+        boxes.push([
+            1 + Math.floor(r() * (14 - w)),
+            1 + Math.floor(r() * (14 - h)),
+            0,
+            w,
+            h,
+            1,
+            COLS[Math.floor(r() * COLS.length)],
+        ]);
+    }
+    return microGeometry(boxes, [8, 8, 0]).translate(0, 0, 0.46);
+}
+
+/** Four raised rivets near a steel block's corners (steel faces sit at z = 0.5). */
+export function rivetGeometry() {
+    const boxes: Box[] = [
+        [2, 2, 0, 2, 2, 1, 0xffffff],
+        [12, 2, 0, 2, 2, 1, 0xffffff],
+        [2, 12, 0, 2, 2, 1, 0xffffff],
+        [12, 12, 0, 2, 2, 1, 0xffffff],
+    ];
+    return microGeometry(boxes, [8, 8, 0]).translate(0, 0, 0.5);
 }
 
 /** A round black voxel bomb with a brass band and a fuse stub on top (the fuse glow is view.ts's). */

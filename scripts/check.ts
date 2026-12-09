@@ -50,7 +50,7 @@ import { decode, pack, unpack } from "../src/core/replay";
 import { addLocalScore, LOCAL_MAX, localQualifies, save } from "../src/store/local_scores";
 import { joyDirection, JoyPad } from "../src/player/joy";
 import { difficulty, isIntermission, MAX_DIFFICULTY_AT, MECHANICS, type Difficulty } from "../src/core/difficulty";
-import { CREATURES, creatureFor } from "../src/render/characters";
+import { CREATURES, creatureFor } from "../src/render/creatures";
 import { setVoxelDetail, voxelFaces } from "../src/render/voxel";
 import { classifyGpu, Governor, TIER_SETTINGS, type Tier } from "../src/render/tier";
 
