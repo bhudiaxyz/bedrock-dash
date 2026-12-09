@@ -7,13 +7,14 @@
  *
  * Operations
  *   - save: the loaded state { best, reached, seenHelp, skill, caves, daily, rushBest, name,
- *     scores }, merged over defaults so new fields never break an old save. caves holds each
+ *     scores, joypad, quality }, merged over defaults so new fields never break an old save. caves holds each
  *     cleared cave's best points and stars; scores is this device's High scores table.
  *   - recordCave(n, result) / setSkill(skill): per-cave bests; the difficulty setting.
  *   - recordDaily(day, score) / recordRush(gems): the daily cave's best today; the gem rush record.
  *   - saveReplay(n, replay) / loadReplay(n): each cave's best run, under "bd-replays" with a version.
  *   - record(score, n): raises best and reached; writes only when something changed.
  *   - setName(name): the name last signed on a high-score table.
+ *   - setJoypad(side) / setQuality(q): Options' joypad side (touch) and graphics quality.
  *   - localQualifies(score) / addLocalScore(name, score, level): the local High scores table
  *     (top LOCAL_MAX classic runs; the online Hall of Fame is store/remote_scores.ts).
  *   - markHelpSeen(): first-run How to play is shown once.
@@ -44,7 +45,14 @@ export interface Save {
     name: string;
     /** This device's high scores (classic runs), best first: the same rows as the Hall of Fame's. */
     scores: ScoreRow[];
+    /** The touch joypad's side ("right" for left-handed play); the buttons take the other side. */
+    joypad: "left" | "right";
+    /** Options' graphics quality: auto (the GPU probe, render/tier.ts) or a fixed level, read at boot. */
+    quality: Quality;
 }
+
+export const QUALITIES = ["auto", "high", "mid", "low"] as const;
+export type Quality = (typeof QUALITIES)[number];
 
 /** How many runs the local High scores table keeps. */
 export const LOCAL_MAX = 10;
@@ -76,6 +84,8 @@ function load(): Save {
         rushBest: 0,
         name: "",
         scores: [],
+        joypad: "left",
+        quality: "auto",
     };
     try {
         return { ...base, ...JSON.parse(localStorage.getItem(KEY) || "{}") };
@@ -150,6 +160,16 @@ export function setSkill(skill: Skill) {
 
 export function setName(name: string) {
     save.name = name;
+    write();
+}
+
+export function setJoypad(side: Save["joypad"]) {
+    save.joypad = side;
+    write();
+}
+
+export function setQuality(q: Quality) {
+    save.quality = q;
     write();
 }
 

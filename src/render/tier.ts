@@ -21,13 +21,14 @@
  *   - TIER_SETTINGS: one row per tier.
  *   - classifyGpu(probe): pure mapping from {renderer string, mobile, cores, memGB} to a tier
  *     (the same rules as the sibling thrust-force project, asserted there against real strings).
- *   - detectTier(): `?tier=high|mobile-high|mid|low` override, else probes a throwaway WebGL2
- *     context for UNMASKED_RENDERER_WEBGL and classifies. Returns 'none' without WebGL2.
+ *   - detectTier(choice?): `?tier=high|mobile-high|mid|low` override, else probes a throwaway
+ *     WebGL2 context (returns 'none' without WebGL2), then Options' choice (high, mid or low; high
+ *     is mobile-high on phones and tablets) or, on auto, classifies UNMASKED_RENDERER_WEBGL.
  *   - Governor: steps quality down at runtime if frames stay slow (resolution, then bloom,
  *     then shadows), so a wrong guess on an old phone or tablet still ends up smooth.
  *
  * Usage
- *   main.ts: const tier = detectTier(); new View(el, TIER_SETTINGS[tier]).
+ *   main.ts: const tier = detectTier(save.quality); new View(el, TIER_SETTINGS[tier]).
  *
  * See also: render/view.ts, main.ts; CONTRIBUTING.md "10. Quality tiers".
  */
@@ -167,8 +168,8 @@ export function classifyGpu(p: GpuProbe): Tier {
     return p.cores >= 8 ? "mid" : "low";
 }
 
-/** `?tier=` wins, then the GPU probe. */
-export function detectTier(): Tier | "none" {
+/** `?tier=` wins, then (WebGL2 permitting) the player's choice, then the GPU probe. */
+export function detectTier(choice: "auto" | "high" | "mid" | "low" = "auto"): Tier | "none" {
     const forced = new URLSearchParams(location.search).get("tier");
     if (forced && forced in TIER_SETTINGS) return forced as Tier;
     let renderer = "";
@@ -183,6 +184,7 @@ export function detectTier(): Tier | "none" {
     }
     const ua = navigator.userAgent;
     const mobile = /Mobi|Android|iPad|iPhone/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    if (choice !== "auto") return choice === "high" && mobile ? "mobile-high" : choice;
     return classifyGpu({
         renderer,
         mobile,

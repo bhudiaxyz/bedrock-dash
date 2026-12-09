@@ -16,7 +16,8 @@
  *     split by a frame more.
  *   - showMenu(): Play shared cave (for a #cave= link), Continue, New game, Daily cave, Gem rush,
  *     Cave select (stars, bests, and ▶ to watch a cave's best run), Cave editor, High scores,
- *     Hall of fame, Difficulty, How to play, Sound.
+ *     Hall of fame, Options (ui/options.ts: Sound, Difficulty, Graphics, the joypad's side on
+ *     touch; also from the pause dialog), How to play.
  *   - High scores / Hall of fame (ui/scores.ts): menu sheets, and at a classic game over
  *     offerScore(), which signs whichever of the two tables the score makes.
  *   - Caves ahead (prefetch): the next classic cave, and the next attract cave and its solver run,
@@ -45,7 +46,7 @@
  */
 import "./styles.css";
 import { BOOM, BOOM_GEM, EXIT } from "./core/colors";
-import { AMOEBA_MAX, Game, RUSH_SECONDS, type GameEvent, type Input, type Mode, type Skill } from "./core/game";
+import { AMOEBA_MAX, Game, RUSH_SECONDS, type GameEvent, type Input, type Mode } from "./core/game";
 import { applyUiColors, themeFor } from "./core/palette";
 import { decode, pack, unpack } from "./core/replay";
 import {
@@ -57,7 +58,6 @@ import {
     recordRush,
     save,
     saveReplay,
-    setSkill,
 } from "./store/local_scores";
 import { isMuted, setMusicIntensity, sfx, suspendAudio, toggleMute, unlock } from "./fx/audio";
 import {
@@ -72,7 +72,7 @@ import {
     setPadHandler,
     setupInput,
 } from "./player/input";
-import { detectTier, Governor, TIER_SETTINGS, type TierSettings } from "./render/tier";
+import { detectTier, Governor, TIER_SETTINGS, type Tier, type TierSettings } from "./render/tier";
 import { setVoxelDetail } from "./render/voxel";
 import { voxelEmblem } from "./render/emblem";
 import { boulderGeometries } from "./render/models";
@@ -81,6 +81,7 @@ import { View } from "./render/view";
 import { drawHud, message } from "./ui/hud";
 import { caveFromCode, openEditor } from "./ui/editor";
 import { hallOfFame, highScores, offerScore } from "./ui/scores";
+import { applyJoypad, options, SKILL_NAME } from "./ui/options";
 import {
     $,
     caveSelectBody,
@@ -126,8 +127,6 @@ const ATTRACT_MAX = 45;
 /** Longest the boot waits for the web fonts, and for an idle moment before background work (ms). */
 const FONT_WAIT_MS = 1500,
     IDLE_WAIT_MS = 2000;
-const SKILL_ORDER: Skill[] = ["easy", "normal", "hard"];
-const SKILL_NAME: Record<Skill, string> = { easy: "Easy", normal: "Normal", hard: "Hard" };
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(3 - n);
 /** Caves the attract mode shows (no intermissions). */
 const ATTRACT = [0, 1, 2, 3, 5, 6, 7, 8, 10, 11];
@@ -153,6 +152,8 @@ interface Run {
 
 let view: View;
 let settings: TierSettings;
+/** The tier this boot runs (Options shows it beside Auto). */
+let tier: Tier;
 let governor: Governor;
 let owed = 0;
 let lastRender = 0;
@@ -244,12 +245,13 @@ async function startup() {
     // Fonts load alongside the boot stages; the menu waits for them only at the end (capped).
     const fonts = Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, FONT_WAIT_MS))]);
     await step(0);
-    const tier = detectTier();
-    if (tier === "none")
+    const found = detectTier(save.quality);
+    if (found === "none")
         return bootError(
             "Bedrock Dash needs WebGL2, which this browser doesn't provide.",
             "Try a current Chrome, Edge, Firefox or Safari."
         );
+    tier = found;
     document.documentElement.dataset.tier = tier;
     settings = TIER_SETTINGS[tier];
     // Micro-voxel detail first: every model (the emblem included) is meshed once, at this level.
@@ -350,11 +352,11 @@ function showMenu() {
         { label: "High scores", action: () => highScores() },
         { label: "Hall of fame", action: () => hallOfFame() },
         {
-            label: `Difficulty: ${SKILL_NAME[save.skill]}`,
-            action: () => (setSkill(SKILL_ORDER[(SKILL_ORDER.indexOf(save.skill) + 1) % 3]), showMenu()),
+            label: "Options",
+            hint: `${SKILL_NAME[save.skill]}${isMuted() ? " · sound off" : ""}`,
+            action: () => options(showMenu, tier),
         },
         { label: "How to play", action: () => howTo() },
-        { label: isMuted() ? "Sound: off" : "Sound: on", action: () => (toggleMute(), showMenu()) },
     ]);
 }
 
@@ -599,7 +601,7 @@ function showPause(kind: "pause" | "over") {
                   { label: "Resume", kbd: "Esc", primary: true, action: resume },
                   ...(run.kind === "replay" ? [] : [{ label: "Restart cave", kbd: "R", action: restart }]),
               ]),
-        { label: isMuted() ? "Sound: off" : "Sound: on", kbd: "M", action: () => (toggleMute(), showPause(kind)) },
+        { label: "Options", action: () => options(() => showPause(kind), tier, g.skill) },
         { label: "Main menu", kbd: "Q", action: showMenu },
     ]);
     $("#pause .bindings").innerHTML = bindings();
@@ -798,6 +800,7 @@ function wireEvents() {
 }
 
 applyUiColors();
+applyJoypad();
 setupInput();
 wireEvents();
 startup().catch((err) => {

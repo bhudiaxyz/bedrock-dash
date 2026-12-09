@@ -248,22 +248,49 @@ kbd {
         border-color: var(--bev-lo) var(--bev-hi) var(--bev-hi) var(--bev-lo);
     }
     /*
-     * Layout (portrait): the control strip below the cave holds the joypad zone on the left; grab
+     * Layout (portrait, right-handed): the control strip below the cave holds the joypad zone on the left; grab
      * bottom-right; bomb to grab's left with a clear gap, outside the joypad zone; map and pause in
      * the strip above grab, so nothing covers the cave. --gap separates every control.
+     */
+    /*
+     * Each control sets --inset, its distance from its home edge (the joypad's is the left, the
+     * buttons' the right), and --safe-start / --safe-end are the home edges' safe areas.
+     * #touch.lefty (the "Joypad: right" option, main.ts) swaps the edges, mirroring the layout for
+     * left-handed players. Physical sides, not logical insets with direction: rtl, which the build
+     * lowers (for its es2020 target) to :lang() selectors that ignore direction.
      */
     #touch {
         --gap: 14px;
         --bomb: max(56px, calc(var(--btn) * 0.64));
-        --edge: calc(16px + env(safe-area-inset-right));
+        --safe-start: env(safe-area-inset-left);
+        --safe-end: env(safe-area-inset-right);
+        --edge: calc(16px + var(--safe-end));
+    }
+    #touch.lefty {
+        --safe-start: env(safe-area-inset-right);
+        --safe-end: env(safe-area-inset-left);
+    }
+    #t-stick {
+        left: var(--inset);
+    }
+    #touch button {
+        right: var(--inset);
+    }
+    #touch.lefty #t-stick {
+        left: auto;
+        right: var(--inset);
+    }
+    #touch.lefty button {
+        right: auto;
+        left: var(--inset);
     }
     /* The joypad floats: its centre is wherever the thumb lands in this zone (player/input.ts), so
        the zone is generous, and a faint ring shows the natural place to rest a thumb. */
     #t-stick {
         position: fixed;
-        left: calc(8px + env(safe-area-inset-left));
+        --inset: calc(8px + var(--safe-start));
         bottom: calc(8px + var(--safe-b));
-        width: calc(100vw - var(--btn) - var(--bomb) - var(--edge) - var(--gap) * 2 - 8px - env(safe-area-inset-left));
+        width: calc(100vw - var(--btn) - var(--bomb) - var(--edge) - var(--gap) * 2 - 8px - var(--safe-start));
         height: calc(var(--btn) * 1.6 + 16px);
     }
     #t-stick::before {
@@ -279,12 +306,12 @@ kbd {
         pointer-events: none;
     }
     #touch [data-k="snap"] {
-        right: var(--edge);
+        --inset: var(--edge);
         bottom: calc(16px + var(--safe-b));
     }
     /* Bomb: only shown while you carry one (ui/hud.ts), with the count as a badge; pulses when armed. */
     #touch [data-k="bomb"] {
-        right: calc(var(--edge) + var(--btn) + var(--gap));
+        --inset: calc(var(--edge) + var(--btn) + var(--gap));
         bottom: calc(16px + var(--safe-b) + (var(--btn) - var(--bomb)) / 2);
         width: var(--bomb);
         font-size: calc(var(--bomb) * 0.42);
@@ -314,11 +341,11 @@ kbd {
         color: var(--ink) !important;
     }
     #t-pause {
-        right: var(--edge);
+        --inset: var(--edge);
         font-size: 14px !important;
     }
     #t-map {
-        right: calc(var(--edge) + 44px + var(--gap));
+        --inset: calc(var(--edge) + 44px + var(--gap));
         font-size: 18px !important;
     }
     .h-wide,
@@ -348,15 +375,15 @@ kbd {
      * centred in the gutter.
      */
     #t-stick {
-        width: calc(var(--side) - 16px - env(safe-area-inset-left));
+        width: calc(var(--side) - 16px - var(--safe-start));
         height: calc(100vh - var(--hud) - 16px - var(--safe-b));
     }
     #touch [data-k="snap"] {
         width: calc(var(--btn) * 1.2);
-        right: calc(env(safe-area-inset-right) + (var(--side) - var(--btn) * 1.2) / 2);
+        --inset: calc(var(--safe-end) + (var(--side) - var(--btn) * 1.2) / 2);
     }
     #touch [data-k="bomb"] {
-        right: calc(env(safe-area-inset-right) + (var(--side) - var(--bomb)) / 2);
+        --inset: calc(var(--safe-end) + (var(--side) - var(--bomb)) / 2);
         bottom: calc(16px + var(--safe-b) + var(--btn) * 1.2 + var(--gap));
     }
     #t-map,
@@ -365,10 +392,10 @@ kbd {
         bottom: auto !important;
     }
     #t-pause {
-        right: calc(env(safe-area-inset-right) + var(--side) / 2 - 44px - var(--gap) / 2);
+        --inset: calc(var(--safe-end) + var(--side) / 2 - 44px - var(--gap) / 2);
     }
     #t-map {
-        right: calc(env(safe-area-inset-right) + var(--side) / 2 + var(--gap) / 2);
+        --inset: calc(var(--safe-end) + var(--side) / 2 + var(--gap) / 2);
     }
 }
 
@@ -526,8 +553,8 @@ body.playing #boot {
     display: none;
 }
 /* The main menu: a compact, centred grid of identical tiles (label over its hint), so the live
- * attract cave behind it stays in view. Two columns everywhere (narrower tiles on phones in
- * portrait, so the whole menu shows); on short landscape screens it scrolls in a short window. */
+ * attract cave behind it stays in view. Two columns, or one on phones in portrait (shorter tiles,
+ * so the whole menu shows); on short landscape screens it scrolls in a short window. */
 .ls-menu {
     --mb-w: 200px;
     --mb-h: 42px;
@@ -578,12 +605,13 @@ body.playing #boot {
         scroll-snap-align: start;
     }
 }
-/* Phones in portrait: two columns of narrower, shorter tiles, the whole menu in view; on shorter
- * phones the emblem shrinks, then goes with the subtitle and the homage line. */
+/* Phones in portrait: one column of shorter tiles, the whole menu in view; on shorter phones the
+ * emblem shrinks, then goes with the homage line, then the subtitle. */
 @media (orientation: portrait) and (max-width: 600px) {
     .ls-menu {
-        --mb-w: min(172px, calc(50vw - 20px));
+        --mb-w: min(240px, calc(100vw - 48px));
         --mb-h: 40px;
+        grid-template-columns: var(--mb-w);
         --mb-gap: 5px;
         margin: 10px 0 6px;
     }
