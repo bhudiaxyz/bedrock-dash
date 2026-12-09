@@ -8,7 +8,8 @@
  *   Follows the sibling mayhem-miner project's menu module.
  *
  * Operations
- *   - renderMainMenu(items): buttons into .ls-menu; the first enabled one takes focus.
+ *   - renderMainMenu(items): buttons into .ls-menu; the first enabled one takes focus. While the
+ *     menu scrolls in its window, ▲ / ▼ chevrons (wireMore) show there's more above or below.
  *   - showSheet({ title, body, actions, onBack }): opens #sheet; Esc / gamepad B = onBack.
  *   - renderButtons(host, actions): the shared button row builder (sheets and pause).
  *   - menuNav(dx, dy) / menuSelect() / menuBack(): arrows and gamepad d-pad / stick / A / B
@@ -72,6 +73,38 @@ export function renderMainMenu(items: MenuItem[]) {
         })
     );
     nav.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus({ preventScroll: true });
+    (moreHints ??= wireMore(nav))();
+}
+
+let moreHints: (() => void) | undefined;
+
+/**
+ * ▲ / ▼ above and below the main menu while it scrolls in its window (short landscape screens)
+ * and there's more that way; a tap scrolls most of a window. Returns the update (each render).
+ */
+function wireMore(nav: HTMLElement) {
+    const chevron = (dir: -1 | 1) => {
+        const el = document.createElement("div");
+        el.className = "ls-more";
+        el.textContent = dir < 0 ? "▲" : "▼";
+        el.setAttribute("aria-hidden", "true"); // focus moves the menu for keyboard and pad users
+        el.addEventListener("click", (e) => {
+            e.stopPropagation();
+            nav.scrollBy({ top: dir * nav.clientHeight * 0.75, behavior: "smooth" });
+        });
+        return el;
+    };
+    const up = chevron(-1),
+        down = chevron(1);
+    nav.before(up);
+    nav.after(down);
+    const update = () => {
+        up.classList.toggle("on", nav.scrollTop > 2);
+        down.classList.toggle("on", nav.scrollTop + nav.clientHeight < nav.scrollHeight - 2);
+    };
+    nav.addEventListener("scroll", update, { passive: true });
+    new ResizeObserver(update).observe(nav);
+    return update;
 }
 
 export function renderButtons(host: HTMLElement, actions: Action[]) {

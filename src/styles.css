@@ -605,8 +605,29 @@ body.playing #boot {
         scroll-snap-align: start;
     }
 }
+/* ▲ / ▼ over and under the menu while it scrolls and there's more that way (ui/menu.ts wireMore). */
+.ls-more {
+    display: none;
+    height: 16px;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--accent);
+    cursor: pointer;
+    animation: blink 1.6s ease-in-out infinite;
+}
+/* Where the menu scrolls, both keep their space (hidden until needed), so the menu doesn't jump. */
+@media (max-height: 560px) {
+    #boot.ready .ls-more {
+        display: block;
+        visibility: hidden;
+    }
+}
+#boot.ready .ls-more.on {
+    display: block;
+    visibility: visible;
+}
 /* Phones in portrait: one column of shorter tiles, the whole menu in view; on shorter phones the
- * emblem shrinks, then goes with the homage line, then the subtitle. */
+ * emblem shrinks, then (700 px tall and under) goes with the subtitle and the homage line. */
 @media (orientation: portrait) and (max-width: 600px) {
     .ls-menu {
         --mb-w: min(240px, calc(100vw - 48px));
@@ -638,7 +659,7 @@ body.playing #boot {
         margin-top: 6px;
     }
 }
-@media (orientation: portrait) and (max-height: 620px) {
+@media (orientation: portrait) and (max-height: 700px) {
     .ls-emblem,
     .ls-sub,
     .ls-homage {
@@ -1098,6 +1119,7 @@ dl.bindings dd {
     .ls-boulder,
     .ls-gem,
     .ls-tip,
+    .ls-more,
     #flash.on,
     #hud.open .h-need,
     #hud.low-time .h-time,
