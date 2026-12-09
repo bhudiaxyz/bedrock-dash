@@ -19,6 +19,7 @@
  *
  * See also: main.ts (play, shared links), world/caves.ts (tiles), world/solver.ts.
  */
+import { cssHex, DIRT, EXIT, GEM, KEY_GOLD, MAGIC, UI } from "../core/colors";
 import { pack, unpack } from "../core/replay";
 import { CHAR_OF, SIZE, T, type Cave } from "../world/caves";
 import { solve } from "../world/solver";
@@ -26,25 +27,25 @@ import { solve } from "../world/solver";
 const KEY = "bd-editor";
 /** Paintable tiles, in palette order: [tile, label, swatch colour]. */
 const PALETTE: [number, string, string][] = [
-    [T.DIRT, "Dirt", "#a0622d"],
+    [T.DIRT, "Dirt", cssHex(DIRT)],
     [T.SPACE, "Space", "#14100c"],
     [T.BOULDER, "Boulder", "#9a9084"],
-    [T.GEM, "Gem", "#9af8ff"],
+    [T.GEM, "Gem", cssHex(GEM)],
     [T.BRICK, "Brick", "#8a8a96"],
     [T.STEEL, "Steel", "#5a6a88"],
     [T.HUNTER, "Hunter", "#ff9a3a"],
     [T.GEMBUG, "Gem bug", "#4ab0ff"],
     [T.AMOEBA, "Amoeba", "#5ad04a"],
-    [T.MAGIC, "Magic wall", "#c07aff"],
+    [T.MAGIC, "Magic wall", cssHex(MAGIC)],
     [T.BOMB, "Bomb", "#3a3a40"],
-    [T.KEY, "Key", "#f0c040"],
+    [T.KEY, "Key", cssHex(KEY_GOLD)],
     [T.DOOR, "Door", "#8a5a2a"],
     [T.SLIME, "Slime", "#6aa04a"],
     [T.BELT_L, "Conveyor ◀", "#6a6a7a"],
     [T.BELT_R, "Conveyor ▶", "#6a6a7a"],
     [T.GROW, "Growing wall", "#a07a6a"],
-    [T.INBOX, "Start", "#f4ecd8"],
-    [T.EXIT, "Exit", "#eeee77"],
+    [T.INBOX, "Start", UI.ink],
+    [T.EXIT, "Exit", cssHex(EXIT)],
 ];
 const COLOR = new Map(PALETTE.map(([t, , c]) => [t, c]));
 const { w: W, h: H } = SIZE;

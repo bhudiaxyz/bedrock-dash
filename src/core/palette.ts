@@ -1,5 +1,5 @@
 /**
- * Palette — every colour: a theme per cave, fixed object colours, and UI colours.
+ * Palette — a colour theme per cave, the bloom helper, and the UI colours into CSS.
  *
  * Purpose
  *   Keeps colour out of rendering and UI code, so a cave's whole look (dirt, brick, steel, gems,
@@ -13,13 +13,14 @@
  *     lightness shift and freshly picked styles, so no two caves are quite alike. Depth tells:
  *     each band darkens and enriches the earth, and the deepest bands mostly glow (glowworm
  *     walls, spores).
- *   - COLORS: fixed colours (explosions, exit, magic wall, sparks).
  *   - hdr(hex, k): a linear RGB triple scaled above 1, for materials that should bloom.
- *   - applyUiColors(): writes COLORS.ui into CSS custom properties at start-up.
+ *   - applyUiColors(): writes core/colors.ts UI into CSS custom properties at start-up.
+ *   - Shared fixed colours (explosions, exit, magic wall, stone, UI) are in core/colors.ts.
  *
- * See also: render/view.ts, render/paint.ts, styles.css; CONTRIBUTING.md "7. Rendering".
+ * See also: core/colors.ts, render/view.ts, render/paint.ts, styles.css; CONTRIBUTING.md "7. Rendering".
  */
 import * as THREE from "three";
+import { DIRT, GEM, UI } from "./colors";
 import { rng } from "./random";
 
 export type DirtStyle =
@@ -72,11 +73,11 @@ type Row = [number, DirtStyle, number, number, number, number, string[], WallSty
 /** [dirt, dirtStyle, brick, steel, gem, amoeba, bars, wall, back, motes, mote]. */
 const ROWS: Row[] = [
     [
-        0xa0622d,
+        DIRT,
         "loam",
         0x9a9aa6,
         0x7a8aa8,
-        0x9af8ff,
+        GEM,
         0x5ad04a,
         ["#120a04", "#2a1608", "#3a200c", "#1a0e06"],
         "rock",
@@ -276,28 +277,6 @@ export function themeFor(n: number): Theme {
     };
 }
 
-export const COLORS = {
-    boom: 0xffa040,
-    boomGem: 0x9af8ff,
-    exit: 0xfff07a,
-    magic: 0xc07aff,
-    /** Hot orange: hunters' trailing embers, explosion sparks. */
-    ember: 0xffb040,
-    /** Boulder stone (models.ts boulders, the emblem's pebbles, stones in the dirt). */
-    rock: 0xb8b0a4,
-    /** Dig and landing dust (dim, so additive sparks stay under the bloom threshold). */
-    dust: 0x5a4632,
-    ui: {
-        bg: "#100c08",
-        ink: "#f4ecd8",
-        dim: "#b8a888",
-        accent: "#eeee77",
-        accent2: "#dd8855",
-        gem: "#aaffee",
-        danger: "#ff7777",
-    },
-};
-
 /** Linear-space colour scaled by k (k > 1 crosses the bloom threshold). */
 export function hdr(hex: number, k: number) {
     return new THREE.Color(hex).multiplyScalar(k);
@@ -305,5 +284,5 @@ export function hdr(hex: number, k: number) {
 
 export function applyUiColors() {
     const s = document.documentElement.style;
-    for (const [k, v] of Object.entries(COLORS.ui)) s.setProperty(`--${k}`, v);
+    for (const [k, v] of Object.entries(UI)) s.setProperty(`--${k}`, v);
 }

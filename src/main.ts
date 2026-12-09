@@ -44,8 +44,9 @@
  * player/input.ts, fx/audio.ts; CONTRIBUTING.md "3. Architecture", "8. UI, menus and progress" and "9. Frame loop and idle".
  */
 import "./styles.css";
+import { BOOM, BOOM_GEM, EXIT } from "./core/colors";
 import { AMOEBA_MAX, Game, RUSH_SECONDS, type GameEvent, type Input, type Mode, type Skill } from "./core/game";
-import { applyUiColors, COLORS, themeFor } from "./core/palette";
+import { applyUiColors, themeFor } from "./core/palette";
 import { decode, pack, unpack } from "./core/replay";
 import {
     loadReplay,
@@ -474,19 +475,19 @@ function onEvent(g: Game, e: GameEvent, c: number, r: number, strength = 0) {
         view.burst(c, r, gem, 22);
         view.halo(c, r, gem);
     }
-    if (e === "open") view.burst(c, r, COLORS.exit, 60, 6);
+    if (e === "open") view.burst(c, r, EXIT, 60, 6);
     if (e === "bonus") {
         // The clock pays out at the exit: sparks with every payment, a bigger burst for the last.
         const k = Math.min(strength, 30);
-        view.burst(c, r, COLORS.exit, 8 + k, 3 + k / 15, -2);
-        if (g.time <= 0) (view.burst(c, r, gem, 50, 6), view.halo(c, r, COLORS.exit));
+        view.burst(c, r, EXIT, 8 + k, 3 + k / 15, -2);
+        if (g.time <= 0) (view.burst(c, r, gem, 50, 6), view.halo(c, r, EXIT));
     }
     if (e === "dig") view.crumble(c, r);
     if (e === "thud" || e === "clink") view.impact(c, r, strength, e === "clink");
     if (e === "boom") {
         const isGem = g.cells[r * g.w + c] === T.BOOM_GEM;
-        view.burst(c, r, isGem ? COLORS.boomGem : COLORS.boom, 30, 7);
-        view.halo(c, r, isGem ? COLORS.boomGem : COLORS.boom);
+        view.burst(c, r, isGem ? BOOM_GEM : BOOM, 30, 7);
+        view.halo(c, r, isGem ? BOOM_GEM : BOOM);
         view.blast(c, r, isGem);
     }
     if (!live) return;

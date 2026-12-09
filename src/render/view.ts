@@ -56,8 +56,9 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { BOOM, BOOM_GEM, EMBER, EXIT, GRIT, KEY_GOLD, MAGIC, ROCK, UI } from "../core/colors";
 import { BOMB_FUSE, BOOM_TICKS, FALL, INBOX_TICKS, TICK, type Game } from "../core/game";
-import { COLORS, hdr, themeFor } from "../core/palette";
+import { hdr, themeFor } from "../core/palette";
 import { rng } from "../core/random";
 import { T, type Cave } from "../world/caves";
 import { Effects } from "../fx/effects";
@@ -133,7 +134,7 @@ const FRAME = Array.from({ length: 16 }, (_, k) => {
 });
 /** Motes drawn into the open exit per second. */
 const PORTAL_RATE = 18;
-const PORTAL_COLOR = hdr(COLORS.exit, 1.8);
+const PORTAL_COLOR = hdr(EXIT, 1.8);
 /** Creatures within this many cells of the digger, or with a rock falling on them, flinch. */
 const ALARM_CELLS = 2;
 /** Seconds between creature trail motes. */
@@ -154,7 +155,7 @@ export class View {
     private key = new THREE.DirectionalLight(0xffffff, 1.7);
     private hemi = new THREE.HemisphereLight(0xffffff, 0x302018, 1.6);
     private lamp = new THREE.PointLight(0xffd8a0, 4, 6, 1.4);
-    private exitLight = new THREE.PointLight(COLORS.exit, 0, 6, 1.4);
+    private exitLight = new THREE.PointLight(EXIT, 0, 6, 1.4);
     private level = new THREE.Group();
     private built: Cave | null = null;
     private builtTicks = -1;
@@ -271,7 +272,7 @@ export class View {
         });
         el.addEventListener("webglcontextrestored", () => (this.lost = false));
 
-        this.scene.background = new THREE.Color(COLORS.ui.bg);
+        this.scene.background = new THREE.Color(UI.bg);
         this.envLight();
         if (ts.shadowMap) {
             this.key.castShadow = true;
@@ -441,7 +442,7 @@ export class View {
         this.effects.debris(
             x,
             y + 0.1,
-            this.col.setHex(gem ? this.theme.gem : 0x8a8478),
+            this.col.setHex(gem ? this.theme.gem : GRIT),
             Math.min(8, drop * 2),
             1.5,
             0.08,
@@ -467,8 +468,8 @@ export class View {
             y = this.wy(r);
         this.effects.explosion(x, y, gem);
         this.effects.debris(x, y, this.col.setHex(this.theme.dirt), 12, 6, 0.1, y - 1.5);
-        this.effects.debris(x, y, this.col.setHex(0x8a8478), 8, 5, 0.08, y - 1.5);
-        this.effects.debris(x, y, hdr(gem ? COLORS.boomGem : COLORS.boom, 2), 8, 7, 0.06, y - 1.5);
+        this.effects.debris(x, y, this.col.setHex(GRIT), 8, 5, 0.08, y - 1.5);
+        this.effects.debris(x, y, hdr(gem ? BOOM_GEM : BOOM, 2), 8, 7, 0.06, y - 1.5);
     }
 
     sync(g: Game, dt: number) {
@@ -664,7 +665,7 @@ export class View {
                     this.e.set(t * 3 + h * 6, t * 4 + h, 0);
                     this.m4.compose(this.v3.set(x, y, 0.1), this.q.setFromEuler(this.e), this.s3.setScalar(s));
                     this.col
-                        .setHex(tile === T.BOOM_GEM ? COLORS.boomGem : COLORS.boom)
+                        .setHex(tile === T.BOOM_GEM ? BOOM_GEM : BOOM)
                         .multiplyScalar(3 * (1 - k * 0.6));
                     put(this.booms, this.m4, this.col);
                     break;
@@ -695,7 +696,7 @@ export class View {
                         this.effects.burst(
                             x - p.face * 0.3,
                             y + 0.05,
-                            this.col.setHex(tile === T.HUNTER ? COLORS.ember : this.theme.gem).multiplyScalar(1.6),
+                            this.col.setHex(tile === T.HUNTER ? EMBER : this.theme.gem).multiplyScalar(1.6),
                             1,
                             0.4,
                             tile === T.HUNTER ? -0.8 : 0.3
@@ -791,7 +792,7 @@ export class View {
             for (let k = 0; k < FRAME.length; k++) {
                 const chase = (((k / FRAME.length - t * 0.8) % 1) + 1) % 1;
                 const lit = REDUCED_MOTION ? 0.4 : Math.pow(1 - chase, 3);
-                this.exitFrame.setColorAt(k, this.col.setHex(COLORS.exit).multiplyScalar(0.5 + 2.5 * lit));
+                this.exitFrame.setColorAt(k, this.col.setHex(EXIT).multiplyScalar(0.5 + 2.5 * lit));
             }
             this.exitFrame.instanceColor!.needsUpdate = true;
             const ex = this.wx(g.cave.exit.c),
@@ -1010,7 +1011,7 @@ export class View {
         this.magicMat = std({
             map: tiles.magic,
             bumpMap: tiles.magic,
-            emissive: COLORS.magic,
+            emissive: MAGIC,
             emissiveMap: tiles.magicGlow,
             emissiveIntensity: 0.18,
         });
@@ -1103,7 +1104,7 @@ export class View {
                 vertexColors: true,
                 roughness: 0.3,
                 metalness: 0.7,
-                emissive: 0xf0c040,
+                emissive: KEY_GOLD,
                 emissiveIntensity: 0.35,
                 ...this.sheen(SHEEN.metal),
             })
@@ -1219,7 +1220,7 @@ export class View {
             return m;
         };
         this.inbox = block(tiles.steel, 0xffffff, cv.start);
-        this.exit = block(tiles.steel, COLORS.exit, cv.exit);
+        this.exit = block(tiles.steel, EXIT, cv.exit);
         this.exitLight.position.set(this.wx(cv.exit.c), this.wy(cv.exit.r), 1.2);
 
         // Creatures: one species per kind per cave, in the cave's own colours.
@@ -1269,7 +1270,7 @@ function rimGeometry() {
  */
 function stoneGeometry(v: number) {
     const r = rng(6100 + v * 37);
-    const COLS = [COLORS.rock, 0x8a8278, 0x6a625a, 0xd8ccb8, 0x9a7a5a];
+    const COLS = [ROCK, GRIT, 0x6a625a, 0xd8ccb8, 0x9a7a5a];
     const boxes: Box[] = [];
     for (let k = 0; k < 6; k++) {
         const w = r() < 0.4 ? 2 : 1,

@@ -21,13 +21,13 @@
  * See also: index.html (.ls-emblem), main.ts (startup), render/models.ts.
  */
 import * as THREE from "three";
-import { COLORS, hdr } from "../core/palette";
+import { DIRT, GEM, GRIT, ROCK } from "../core/colors";
+import { hdr } from "../core/palette";
 import { rng } from "../core/random";
 import { microGeometry, voxelGeometry, VOX, type Box } from "./voxel";
 import { boulderGeometries, GEM_GLOW, gemGeometries, glowTexture } from "./models";
 
 const SIZE = 128;
-const GEM = 0x9af8ff;
 /** Seconds per boulder cycle: teeter, then roll off and back. */
 const CYCLE = 5;
 /** Seam voxel scale: 16 voxels across is 3.4 units. */
@@ -62,18 +62,18 @@ export function voxelEmblem(host: HTMLElement): boolean {
 
     // The dirt seam: 16 × 2 × 3 voxels of ochre, speckled like the splash's pixel art.
     const r = rng(1984);
-    const DIRT = [0xa0622d, 0xa0622d, 0xa0622d, 0x6a3e1a, 0xd08a4a];
+    const SOILS = [DIRT, DIRT, DIRT, 0x6a3e1a, 0xd08a4a];
     const seam: Box[] = [];
     for (let x = 0; x < 16; x++)
         for (let y = 0; y < 2; y++)
-            for (let z = 0; z < 3; z++) seam.push([x, y, z, 1, 1, 1, DIRT[Math.floor(r() * DIRT.length)]]);
+            for (let z = 0; z < 3; z++) seam.push([x, y, z, 1, 1, 1, SOILS[Math.floor(r() * SOILS.length)]]);
     const dirt = new THREE.Mesh(voxelGeometry(seam, [8, 1, 1.5]), std({ vertexColors: true }));
     dirt.scale.setScalar(SEAM);
     emblem.add(dirt);
     // Micro-voxels on the seam (half-size, in half-voxel units: the seam is 32 × 4 × 6 of them):
     // pebbles and crumbs along the top, stones set into the front, crumbs hanging underneath.
     const fine: Box[] = [];
-    const PEBBLE = [COLORS.rock, 0x8a8278, 0xd08a4a, 0x6a3e1a];
+    const PEBBLE = [ROCK, GRIT, 0xd08a4a, 0x6a3e1a];
     for (let k = 0; k < 18; k++) fine.push([Math.floor(r() * 32), 4, Math.floor(r() * 6), 1, 1, 1, PEBBLE[k % 4]]);
     for (let k = 0; k < 8; k++) fine.push([Math.floor(r() * 32), 1 + Math.floor(r() * 2), 6, 1, 1, 1, PEBBLE[k % 2]]);
     for (let k = 0; k < 8; k++) fine.push([Math.floor(r() * 32), -1, Math.floor(r() * 6), 1, 1, 1, 0x6a3e1a]);
@@ -131,7 +131,7 @@ export function voxelEmblem(host: HTMLElement): boolean {
 
     // Dust shaken off the seam when the boulder rocks: a few voxels that fall and fade.
     const dust = Array.from({ length: 6 }, (_, i) => {
-        const m = new THREE.Mesh(voxel, std({ color: DIRT[i % 3 === 2 ? 4 : 0], transparent: true }));
+        const m = new THREE.Mesh(voxel, std({ color: SOILS[i % 3 === 2 ? 4 : 0], transparent: true }));
         m.userData.x = (i - 2.5) * 0.18;
         m.userData.phase = i / 6;
         emblem.add(m);

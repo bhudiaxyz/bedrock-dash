@@ -22,7 +22,8 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { COLORS, hdr, PALETTES } from "../core/palette";
+import { EXIT, KEY_GOLD, ROCK } from "../core/colors";
+import { hdr, PALETTES } from "../core/palette";
 import { rng } from "../core/random";
 import type { Character } from "./characters";
 import { atDetail, cached, microGeometry, SUB, voxelGeometry, type Box } from "./voxel";
@@ -64,7 +65,7 @@ function buildBoulders() {
                     if (d > rad) continue;
                     // Lit from above-left, darker below; a speckle so every voxel reads.
                     const lit = 0.72 + 0.22 * ((p[1] - p[0] * 0.4) / 4) + (r() - 0.5) * 0.16;
-                    const c = new THREE.Color(COLORS.rock).multiplyScalar(Math.max(0.35, lit));
+                    const c = new THREE.Color(ROCK).multiplyScalar(Math.max(0.35, lit));
                     boxes.push([x, y, z, 1, 1, 1, c.getHex()]);
                 }
         // Micro-voxels: half-size specks set into the surface: pale pebbles, dark pits, greenish
@@ -122,7 +123,7 @@ export function keyGeometry() {
 }
 
 function buildKey() {
-    const gold = 0xf0c040,
+    const gold = KEY_GOLD,
         dark = 0xb08820;
     const boxes: Box[] = [
         [-4, -1, 0, 1, 3, 1, gold],
@@ -300,7 +301,7 @@ export function propModel(id: PropId): Character {
         holder.add(new THREE.Mesh(cube, mat));
         return { group, pose: (s) => (mat.emissiveIntensity = 0.4 + 0.6 * Math.abs(Math.sin(s.t * 3))) };
     }
-    const mat = new THREE.MeshStandardMaterial({ map: tiles.steel, emissive: COLORS.exit, emissiveIntensity: 0 });
+    const mat = new THREE.MeshStandardMaterial({ map: tiles.steel, emissive: EXIT, emissiveIntensity: 0 });
     holder.add(new THREE.Mesh(cube, mat));
     return { group, pose: (s) => (mat.emissiveIntensity = Math.floor(s.t * 4) % 2 ? 0.9 : 0.1) };
 }

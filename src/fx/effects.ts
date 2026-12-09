@@ -36,7 +36,8 @@
  * See also: render/view.ts (owner), main.ts (event → burst); CONTRIBUTING.md "7. Rendering".
  */
 import * as THREE from "three";
-import { COLORS, type MoteKind } from "../core/palette";
+import { BOOM_GEM, EMBER, GRIT } from "../core/colors";
+import { type MoteKind } from "../core/palette";
 import { Particles } from "./particles";
 
 /** Per mote kind: speed range (world units/s, + is up), sideways wobble, brightness. */
@@ -334,13 +335,13 @@ export class Effects {
                 life: rand(1.2, 2),
                 size0: rand(0.5, 0.8),
                 size1: rand(1.5, 2.3),
-                color0: C0.setHex(gem ? 0x9ab8d8 : 0x8a8278),
+                color0: C0.setHex(gem ? 0x9ab8d8 : GRIT),
                 color1: C1.setHex(gem ? 0xd0e0f0 : 0xc4bab0),
                 alpha: 0.75,
                 gravity: -0.35,
                 drag: 0.3,
             });
-        this.sparks(x, y, C0.setHex(gem ? COLORS.boomGem : COLORS.ember).multiplyScalar(2.5), 18, 6);
+        this.sparks(x, y, C0.setHex(gem ? BOOM_GEM : EMBER).multiplyScalar(2.5), 18, 6);
     }
 
     /** Small hot sparks flung out under gravity (explosions, a burning fuse). */
