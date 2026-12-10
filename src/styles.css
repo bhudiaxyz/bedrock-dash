@@ -553,6 +553,7 @@ body.playing #boot {
 }
 .ls-tip,
 .ls-best {
+    margin: 28px 0 0;
     font: 600 14px var(--cond);
     color: var(--dim);
 }
