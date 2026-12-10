@@ -359,12 +359,12 @@ function showMenu() {
         { label: "Cave editor", action: editor },
         { label: "High scores", action: () => highScores() },
         { label: "Hall of fame", action: () => hallOfFame() },
+        { label: "How to play", action: () => howTo() },
         {
             label: "Options",
             hint: `${SKILL_NAME[save.skill]}${isMuted() ? " · sound off" : ""}`,
             action: () => options(showMenu, tier),
         },
-        { label: "How to play", action: () => howTo() },
     ]);
 }
 
@@ -612,8 +612,8 @@ function showPause(kind: "pause" | "over") {
                   { label: "Resume", kbd: "Esc", primary: true, action: resume },
                   ...(run.kind === "replay" ? [] : [{ label: "Restart cave", kbd: "R", action: restart }]),
               ]),
-        { label: "Options", action: () => options(() => showPause(kind), tier, g.skill) },
         { label: "Main menu", kbd: "Q", action: showMenu },
+        { label: "Options", action: () => options(() => showPause(kind), tier, g.skill) },
     ]);
     $("#pause .bindings").innerHTML = bindings();
     el.classList.add("open");

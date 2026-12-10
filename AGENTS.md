@@ -30,6 +30,7 @@ Instructions for coding agents working in this repository. Explicit user instruc
 - No `any`, `@ts-ignore` or loosened compiler settings to make code compile. Use assertions only where the invariant is real.
 - Browser code: no Node-only APIs. Clean up listeners, observers, timers and GPU resources when their lifecycle ends. Avoid allocation and DOM queries in the frame loop.
 - Keep accessibility: focus indicators, labels, keyboard and gamepad navigation (menus are plain buttons, `ui/menu.ts`).
+- Options is always the last item in a menu (main menu, pause dialog), at the bottom; new items go above it.
 - Insert names and labels with `textContent` or the existing escaper, never raw HTML.
 - Don't add, remove or upgrade dependencies unless the task needs it.
 
