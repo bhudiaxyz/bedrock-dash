@@ -23,7 +23,8 @@
  *     it is pushing, which quivers, with boot dust; a gem pickup (game.gotAt) cues its cheer.
  *   - warmup(): compileAsync over the whole scene (hidden objects shown for it) plus one composer
  *     render, at boot.
- *   - Tier extras: image-based light per material (SHEEN), the shadow cadence (shadowEvery).
+ *   - Tier extras: image-based light per material (SHEEN), the shadow cadence (shadowEvery),
+ *     gem star sparkles and falling-rock grit (extraFx).
  *   - burst(c, r, color, n) / halo(c, r, color): sparks and the voxel pickup halo at a cell.
  *   - crumble / impact / blast: dug dirt breaking into voxel chunks; a rock landing (grit, dust
  *     and a camera shake scaled by the drop); an explosion's wreckage and a bigger shake.
@@ -35,7 +36,7 @@
  *   - Glowing things (gems, explosions, lenses, lanterns, the open exit) use toneMapped: false
  *     with HDR colours, so they alone cross the bloom threshold.
  *   - Boulders roll as they move: their spin is derived from their position, so it needs no state.
- *   - Camera: follows the digger; the whole cave while the inbox flashes and while an overview
+ *   - Camera: follows the digger, leading a little the way it moves sideways (LEAD); the whole cave while the inbox flashes and while an overview
  *     is held; the exit while it's shown. It runs on real time, so it moves while main.ts holds
  *     the run. The back wall slides against it (parallax).
  *   - Earth: dirt darkens away from tunnels (depthField), tunnel faces get broken-soil rims, the
@@ -141,6 +142,13 @@ const FRAME = Array.from({ length: 16 }, (_, k) => {
 /** Motes drawn into the open exit per second. */
 const PORTAL_RATE = 18;
 const PORTAL_COLOR = hdr(EXIT, 1.8);
+/** Gem star sparkles a second, at most, from each on-screen gem at its glint's peak (tiers with extraFx). */
+const GLINT_RATE = 1.5;
+/** Grit puffs a second shed by each falling rock on screen (extraFx). */
+const FALL_GRIT_RATE = 7;
+/** Camera look-ahead: cells it leads the way the digger moves sideways, and how fast it eases. */
+const LEAD = 1.2,
+    LEAD_RATE = 1.6;
 /** Creatures within this many cells of the digger, or with a rock falling on them, flinch. */
 const ALARM_CELLS = 2;
 /** Seconds between creature trail motes. */
@@ -206,6 +214,8 @@ export class View {
     private realLast = performance.now();
     private zoom = 20;
     private shake = 0;
+    /** The camera's eased look-ahead (world units, x). */
+    private lead = 0;
     private trailT = 0;
     private theme = themeFor(0);
     private backMaps: THREE.Texture[] = [];
@@ -513,6 +523,7 @@ export class View {
             seeW = (seeH - SEE_MARGIN) * this.camera.aspect + SEE_MARGIN,
             camX = this.camera.position.x,
             camY = this.camera.position.y;
+        const extra = this.ts.extraFx && dt > 0 && !REDUCED_MOTION;
         for (let i = 0; i < cells.length; i++) {
             const tile = cells[i];
             const c = i % w,
@@ -622,6 +633,7 @@ export class View {
                     this.e.set(0, v * 1.3, -x * 2 + v + q * 2);
                     this.m4.compose(this.v3.set(x + q, y, 0), this.q.setFromEuler(this.e), this.s3.setScalar(1));
                     put(this.boulders[v], this.m4);
+                    if (extra) this.fallGrit(aux[i], x, y, dt, camX, camY, seeW, seeH);
                     break;
                 }
                 case T.GEM: {
@@ -642,6 +654,17 @@ export class View {
                         this.s3.setScalar(0.8 + 0.08 * Math.sin(t * 3 + ph) + glint * 0.4)
                     );
                     put(this.gemGlow, this.m4);
+                    if (extra) {
+                        this.fallGrit(aux[i], x, y, dt, camX, camY, seeW, seeH);
+                        // At the glint's peak, now and then a few star-points fly off the facets.
+                        if (
+                            glint > 0.6 &&
+                            Math.random() < dt * GLINT_RATE * 4 &&
+                            Math.abs(x - camX) < seeW &&
+                            Math.abs(y - camY) < seeH
+                        )
+                            this.effects.sparkle(x, y + 0.1, hdr(this.theme.gem, 2.4), 2);
+                    }
                     break;
                 }
                 case T.AMOEBA: {
@@ -838,7 +861,12 @@ export class View {
      */
     private moveCamera(g: Game, dt: number, now: number) {
         const cv = g.cave;
-        let tx = this.wx(g.pc),
+        // Look-ahead: lead a little the way the digger is moving sideways, so more of what's coming
+        // shows; back to centre once it stops. (Vertical moves don't lead: the view is wider than tall.)
+        const moved = !g.demo && g.alive ? g.dx[g.pr * cv.w + g.pc] : 0;
+        const leadTo = moved * LEAD;
+        this.lead += (leadTo - this.lead) * (REDUCED_MOTION ? 0 : 1 - Math.exp(-dt * LEAD_RATE));
+        let tx = this.wx(g.pc) + this.lead,
             ty = this.wy(g.pr);
         if (g.demo) {
             tx = this.wx(cv.w / 2 + Math.sin(g.clock * 0.25) * cv.w * 0.35);
@@ -872,6 +900,13 @@ export class View {
         for (const m of this.backMaps) m.offset.set(PARALLAX / 2 + ox, PARALLAX / 2 + oy);
         this.key.position.set(this.camAt.x - 8, this.camAt.y + 14, 22);
         this.key.target.position.set(this.camAt.x, this.camAt.y, 0);
+    }
+
+    /** A falling rock on screen sheds a little grit behind it (tiers with extraFx). */
+    private fallGrit(aux: number, x: number, y: number, dt: number, cx: number, cy: number, sw: number, sh: number) {
+        if ((aux & FALL) === 0 || Math.random() >= dt * FALL_GRIT_RATE) return;
+        if (Math.abs(x - cx) >= sw || Math.abs(y - cy) >= sh) return;
+        this.effects.dust(x, y + 0.45, this.col.setHex(this.theme.dirt).multiplyScalar(0.7), 1, 0.4);
     }
 
     /**

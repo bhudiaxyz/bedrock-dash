@@ -25,7 +25,7 @@
  *   - Runs (`Run`): classic (cave after cave), daily (today's cave), rush (gem rush), custom (an
  *     editor or shared cave) and replay (a recorded best run, fed tick by tick).
  *   - onEvent(g, e, c, r, strength): effects for any game (attract included); for the live run
- *     also sound, HUD messages, the gem's flight to the counter, saves (results, replays), and the
+ *     also sound, touch haptics (a gem, a nearby heavy landing, a death), HUD messages, the gem's flight to the counter, saves (results, replays), and the
  *     holds: the exit reveal (EXIT_SHOW_MS) and the death moment (DEATH_MS, a freeze and a flash).
  *   - Attract mode: behind the menu the solver's own run of each ATTRACT cave replays, silently.
  *   - frame(): rAF loop — update the run (unless paused or held) or the attract game, drive the
@@ -113,6 +113,14 @@ const TOUCH_PACE = 0.75;
 const EXIT_SHOW_MS = 1400;
 /** Real milliseconds a death freezes on screen (with a white flash) before the blast plays out. */
 const DEATH_MS = 380;
+/**
+ * Touch haptics (milliseconds; Android, as iOS Safari has no vibrate): a tick for a gem, a thump
+ * for a rock landing within THUD_NEAR cells after falling at least THUD_DROP.
+ */
+const BUZZ_GEM = 8,
+    BUZZ_THUD = 22,
+    THUD_NEAR = 4,
+    THUD_DROP = 3;
 /**
  * Idle (after the sibling thrust-force project): when nothing simulates the loop runs SETTLE
  * seconds more, then stops and suspends audio until input wakes it. On touch devices the menu's
@@ -495,6 +503,9 @@ function onEvent(g: Game, e: GameEvent, c: number, r: number, strength = 0) {
     if (!live) return;
 
     sfx[e as keyof typeof sfx]?.();
+    if (isTouch && e === "gem") navigator.vibrate?.(BUZZ_GEM);
+    if (isTouch && e === "thud" && strength >= THUD_DROP && Math.abs(c - g.pc) + Math.abs(r - g.pr) <= THUD_NEAR)
+        navigator.vibrate?.(BUZZ_THUD);
     if (e === "gem" || e === "open") flyGem(c, r);
     if (e === "bonus") flyGem(c, r, $("#h-score").getBoundingClientRect(), "gem-fly coin");
     if (e === "open") {

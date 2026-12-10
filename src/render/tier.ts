@@ -59,6 +59,8 @@ export interface TierSettings {
     shadowEvery: number;
     /** Image-based light (a small prefiltered room): soft reflections on steel, rivets, keys and gems. */
     envLight: boolean;
+    /** Extra particle touches: star sparkles off glinting gems, grit shed by falling rocks. */
+    extraFx: boolean;
 }
 
 const MP = 1e6;
@@ -77,6 +79,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         anisotropy: 8,
         shadowEvery: 1,
         envLight: true,
+        extraFx: true,
     },
     "mobile-high": {
         dprCap: 2,
@@ -92,6 +95,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         anisotropy: 4,
         shadowEvery: 2,
         envLight: true,
+        extraFx: true,
     },
     mid: {
         dprCap: 1.5,
@@ -108,6 +112,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         anisotropy: 4,
         shadowEvery: 2,
         envLight: true,
+        extraFx: true,
     },
     low: {
         dprCap: 1,
@@ -123,6 +128,7 @@ export const TIER_SETTINGS: Record<Tier, TierSettings> = {
         anisotropy: 1,
         shadowEvery: 1,
         envLight: false,
+        extraFx: false,
     },
 };
 
