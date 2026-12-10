@@ -445,20 +445,24 @@ body.playing #boot {
 #boot.ready .ls-bg {
     opacity: 0.45;
 }
+/* Splash arrangement (after the sibling tribal-lands project): the emblem centred on top (180 px,
+ * shrinking with the screen), the two-line title, a rule, the subtitle, then the menu. */
 .ls-frame {
     position: relative;
     text-align: center;
-    padding: 16px 24px;
-    max-width: 640px;
+    padding: 20px;
+    max-width: 680px;
 }
 .ls-emblem {
-    width: 128px;
-    height: 128px;
-    margin: 0 auto 4px;
+    width: 180px;
+    height: 180px;
+    margin: 0 auto 6px;
     display: grid;
     place-items: center;
 }
 .ls-emblem svg {
+    width: 100%;
+    height: 100%;
     image-rendering: pixelated;
     filter: drop-shadow(4px 4px 0 #0008);
     overflow: visible;
@@ -468,8 +472,8 @@ body.playing #boot {
     display: none;
 }
 .ls-voxel {
-    width: 128px;
-    height: 128px;
+    width: 100%;
+    height: 100%;
     filter: drop-shadow(0 0 14px color-mix(in srgb, var(--gem) 25%, transparent));
 }
 .ls-boulder {
@@ -492,7 +496,7 @@ body.playing #boot {
 }
 .ls-title {
     margin: 6px 0 4px;
-    font: clamp(44px, 10vmin, 88px) / 0.95 var(--display);
+    font: clamp(36px, 8vmin, 72px) / 0.95 var(--display);
     letter-spacing: 0.02em;
     /* Raster bars cut into the letters: hard bands, as an 8-bit machine changed colour per scan line. */
     background: linear-gradient(
@@ -512,10 +516,17 @@ body.playing #boot {
 .ls-title span {
     display: block;
 }
+.ls-rule {
+    width: min(360px, 64vw);
+    height: 2px;
+    margin: 12px auto 10px;
+    background: linear-gradient(90deg, transparent, var(--accent2) 20% 80%, transparent);
+    opacity: 0.8;
+}
 .ls-sub {
-    font-size: 17px;
+    font-size: 15px;
     color: var(--ink);
-    margin: 12px 0 8px;
+    margin: 6px 0 10px;
     text-shadow: 0 2px 0 #000;
 }
 .ls-sub.error {
@@ -556,15 +567,15 @@ body.playing #boot {
  * attract cave behind it stays in view. Two columns, or one on phones in portrait (shorter tiles,
  * so the whole menu shows); on short landscape screens it scrolls in a short window. */
 .ls-menu {
-    --mb-w: 200px;
-    --mb-h: 42px;
+    --mb-w: 236px;
+    --mb-h: 40px;
     --mb-gap: 6px;
     display: none;
     grid-template-columns: repeat(2, var(--mb-w));
     grid-auto-rows: var(--mb-h);
     gap: var(--mb-gap);
     justify-content: center;
-    margin: 14px 0 8px;
+    margin: 12px auto;
 }
 #boot.ready .ls-menu {
     display: grid;
@@ -626,15 +637,24 @@ body.playing #boot {
     display: block;
     visibility: visible;
 }
-/* Phones in portrait: one column of shorter tiles, the whole menu in view; on shorter phones the
- * emblem shrinks, then (700 px tall and under) goes with the subtitle and the homage line. */
+/* Screens up to 820 px tall (laptops, tablets in landscape): a smaller emblem. */
+@media (max-height: 820px) {
+    .ls-emblem {
+        width: 120px;
+        height: 120px;
+    }
+}
+/* Phones in portrait: two columns of narrower tiles sharing the width, the whole menu in view;
+ * the emblem shrinks with the screen, and at 700 px tall and under the subtitle and homage go. */
 @media (orientation: portrait) and (max-width: 600px) {
     .ls-menu {
-        --mb-w: min(240px, calc(100vw - 48px));
-        --mb-h: 40px;
-        grid-template-columns: var(--mb-w);
+        --mb-w: min(236px, calc((100vw - 32px - var(--mb-gap)) / 2));
         --mb-gap: 5px;
-        margin: 10px 0 6px;
+        margin: 10px auto 6px;
+    }
+    .ls-emblem {
+        width: 96px;
+        height: 96px;
     }
     .ls-menu .menu-btn {
         padding: 3px 10px;
@@ -644,23 +664,14 @@ body.playing #boot {
         font-size: 11px;
     }
 }
-@media (orientation: portrait) and (max-height: 760px) {
-    .ls-emblem,
-    .ls-voxel,
-    .ls-emblem svg {
-        width: 72px;
-        height: 72px;
+@media (orientation: portrait) and (max-width: 600px) and (max-height: 700px) {
+    .ls-emblem {
+        width: 64px;
+        height: 64px;
     }
-    .ls-sub {
-        margin: 6px 0 4px;
-        font-size: 15px;
+    .ls-rule {
+        margin: 6px auto;
     }
-    .ls-homage {
-        margin-top: 6px;
-    }
-}
-@media (orientation: portrait) and (max-height: 700px) {
-    .ls-emblem,
     .ls-sub,
     .ls-homage {
         display: none;
@@ -719,13 +730,24 @@ body.playing #boot {
     color: color-mix(in srgb, var(--dim) 80%, transparent);
     margin-top: 10px;
 }
+/* Short screens (phones in landscape): the emblem sits small beside a one-line title, so the
+ * menu keeps the height; the rule, subtitle and homage line go. */
 @media (max-height: 560px) {
-    .ls-emblem,
+    .ls-rule,
     .ls-sub,
     .ls-homage {
         display: none;
     }
+    .ls-emblem {
+        display: inline-grid;
+        vertical-align: middle;
+        width: 64px;
+        height: 64px;
+        margin: 0 10px 0 0;
+    }
     .ls-title {
+        display: inline-block;
+        vertical-align: middle;
         font-size: clamp(30px, 9vmin, 56px);
     }
     .ls-title span {

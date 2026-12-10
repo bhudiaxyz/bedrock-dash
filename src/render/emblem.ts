@@ -27,7 +27,8 @@ import { rng } from "../core/random";
 import { microGeometry, voxelGeometry, VOX, type Box } from "./voxel";
 import { boulderGeometries, GEM_GLOW, gemGeometries, glowTexture } from "./models";
 
-const SIZE = 128;
+/** Drawing size (CSS px; the CSS sizes it 64-180 px with the screen, so it renders at the largest). */
+const SIZE = 180;
 /** Seconds per boulder cycle: teeter, then roll off and back. */
 const CYCLE = 5;
 /** Seam voxel scale: 16 voxels across is 3.4 units. */
